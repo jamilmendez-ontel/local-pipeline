@@ -256,6 +256,7 @@ def run_aging_pipeline(max_emails: int = 100, reprocess: bool = False):
             except Exception as e:
                 logger.error(f"  Load/transform error: {e}")
                 complete_pipeline_run(db, run_id, "failed", error=str(e))
+                parse_failures.append(f"{received_ts_str} UTC {filename}: load/transform error: {e}")
                 total_errors += 1
 
             try:
