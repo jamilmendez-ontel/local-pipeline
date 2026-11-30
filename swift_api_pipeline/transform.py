@@ -1235,9 +1235,52 @@ def run_timer_transform(run_id: str = None):
     return carried
 
 
+# A file dated more than this many days before its email is not "yesterday's
+# header": refuse it instead of guessing (3 covers a Friday header sent Monday).
+AR_AGING_MAX_HEADER_LAG_DAYS = 3
+
+
+def resolve_ar_aging_as_of(db, run_id: str):
+    """Date to store this run's snapshot under, or None for the file's own date.
+
+    QuickBooks exports sometimes carry the previous day's "As of" header (12
+    times Nov 2025 - Nov 2026: e.g. the 2026-11-24 email said Nov 23), which put
+    two snapshots under one as_of_date and doubled every reader that sums by it.
+    When another day's email already holds the date, the snapshot goes under the
+    day its email arrived (ET). Raw keeps the file's own date.
+    """
+    row = db.fetch(
+        f"SELECT r.as_of_date, (r.email_received_date AT TIME ZONE 'America/New_York')::date AS email_day, "
+        f"EXISTS (SELECT 1 FROM {SCHEMA_STAGING}.stg_ar_aging s WHERE s.as_of_date = r.as_of_date AND s.email_received_date IS NOT NULL "
+        f"AND (s.email_received_date AT TIME ZONE 'America/New_York')::date IS DISTINCT FROM "
+        f"(r.email_received_date AT TIME ZONE 'America/New_York')::date) AS as_of_taken, "
+        f"EXISTS (SELECT 1 FROM {SCHEMA_STAGING}.stg_ar_aging s "
+        f"WHERE s.as_of_date = (r.email_received_date AT TIME ZONE 'America/New_York')::date AND s.email_received_date IS NOT NULL "
+        f"AND (s.email_received_date AT TIME ZONE 'America/New_York')::date IS DISTINCT FROM "
+        f"(r.email_received_date AT TIME ZONE 'America/New_York')::date) AS email_day_taken "
+        f"FROM {SCHEMA_RAW}.raw_ar_aging r WHERE r.run_id = $1 LIMIT 1",
+        run_id
+    )
+    if not row or not row[0]["as_of_taken"]:
+        return None
+    as_of, email_day = row[0]["as_of_date"], row[0]["email_day"]
+    lag = (email_day - as_of).days if email_day else 0
+    if lag < 1 or lag > AR_AGING_MAX_HEADER_LAG_DAYS or row[0]["email_day_taken"]:
+        raise ValueError(
+            f"AR Aging file says as of {as_of}, which another day's email already loaded, and its own "
+            f"email day ({email_day}) cannot replace it. Nothing loaded to staging; check the file (--reprocess retries it)."
+        )
+    print(f"[{datetime.now():%H:%M:%S}] AR aging as of {as_of} is already loaded; storing this "
+          f"snapshot under its email day {email_day}")
+    return email_day
+
+
 def transform_ar_aging(db, run_id: str):
     """Transform raw_ar_aging to stg_ar_aging for a specific run_id (append mode)."""
     print(f"[{datetime.now():%H:%M:%S}] Transforming AR aging...")
+
+    # Before the delete: a refused file must leave the loaded day untouched.
+    as_of_override = resolve_ar_aging_as_of(db, run_id)
 
     # Delete staging rows for any ET calendar days covered by this run.
     # Scoping by ET day (not exact timestamp) gives replace semantics: when a
@@ -1267,7 +1310,7 @@ def transform_ar_aging(db, run_id: str):
     for record in result:
         data = record["data"]
         rows.append((
-            parse_date(record["as_of_date"]),
+            as_of_override or parse_date(record["as_of_date"]),
             parse_timestamp(record.get("email_received_date")),
             data.get("aging_bucket"),
             parse_date(data.get("date")),
