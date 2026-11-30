@@ -1251,11 +1251,11 @@ def resolve_ar_aging_as_of(db, run_id: str):
     """
     row = db.fetch(
         f"SELECT r.as_of_date, (r.email_received_date AT TIME ZONE 'America/New_York')::date AS email_day, "
-        f"EXISTS (SELECT 1 FROM {SCHEMA_STAGING}.stg_ar_aging s WHERE s.as_of_date = r.as_of_date "
+        f"EXISTS (SELECT 1 FROM {SCHEMA_STAGING}.stg_ar_aging s WHERE s.as_of_date = r.as_of_date AND s.email_received_date IS NOT NULL "
         f"AND (s.email_received_date AT TIME ZONE 'America/New_York')::date IS DISTINCT FROM "
         f"(r.email_received_date AT TIME ZONE 'America/New_York')::date) AS as_of_taken, "
         f"EXISTS (SELECT 1 FROM {SCHEMA_STAGING}.stg_ar_aging s "
-        f"WHERE s.as_of_date = (r.email_received_date AT TIME ZONE 'America/New_York')::date "
+        f"WHERE s.as_of_date = (r.email_received_date AT TIME ZONE 'America/New_York')::date AND s.email_received_date IS NOT NULL "
         f"AND (s.email_received_date AT TIME ZONE 'America/New_York')::date IS DISTINCT FROM "
         f"(r.email_received_date AT TIME ZONE 'America/New_York')::date) AS email_day_taken "
         f"FROM {SCHEMA_RAW}.raw_ar_aging r WHERE r.run_id = $1 LIMIT 1",
@@ -1268,7 +1268,7 @@ def resolve_ar_aging_as_of(db, run_id: str):
     if lag < 1 or lag > AR_AGING_MAX_HEADER_LAG_DAYS or row[0]["email_day_taken"]:
         raise ValueError(
             f"AR Aging file says as of {as_of}, which another day's email already loaded, and its own "
-            f"email day ({email_day}) cannot replace it. Nothing loaded to staging; check the file."
+            f"email day ({email_day}) cannot replace it. Nothing loaded to staging; check the file (--reprocess retries it)."
         )
     print(f"[{datetime.now():%H:%M:%S}] AR aging as of {as_of} is already loaded; storing this "
           f"snapshot under its email day {email_day}")
