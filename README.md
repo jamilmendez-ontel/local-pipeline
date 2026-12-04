@@ -579,6 +579,18 @@ on a GHA runner). QA forms and the targeted extractors are an order of
 magnitude faster. Timer, priorities, and analytics MV refresh complete
 in minutes. Backfill steps take well under a minute.
 
+## Changes and approvals
+
+`main` is production: every scheduled workflow runs from it. It is protected:
+
+- Changes go through a pull request. Nobody pushes to `main` directly, the owner included.
+- A pull request needs **one approval from someone other than the author** before it can merge.
+  The newest push must be approved too, and a new push dismisses an earlier approval.
+- Maintainers with write access: Jamil (`jamilmendez-ontel`, owner), Haj (`hajv`), Sheena
+  (`sheenacanete`). `.github/CODEOWNERS` requests their review on every pull request, so any one
+  of them can fix and ship while the others are out (Haj and Sheena approve each other).
+- No force pushes or deletion of `main`.
+
 ## Related repos
 
 - `report-automation/` — consumes data from this pipeline to generate
