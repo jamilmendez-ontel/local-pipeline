@@ -51,7 +51,7 @@ due). Logic check: `node scripts/sim_pipeline_trigger_scheduler.js`.
 | `pipeline-timer-discrepancies.yml` | Nightly Apps Script | Google Form → `stg_timer_discrepancies` |
 | `pipeline-calendar-events.yml` | Apps Script (5 AM & 5 PM ET) | Google Calendar → `stg_calendar_events` (incremental, AI-normalized; per-kind `analytics.v_calendar_*` views). Self-heals on failure: 4 in-job attempts with backoff, plus the auto-rerun workflow below |
 | `pipeline-calendar-events-autorerun.yml` | `workflow_run` on calendar-events failure | Safety net: waits 10 min then re-runs the failed calendar-events jobs, up to 2 automatic reruns (`run_attempt < 3`), so a failed run recovers in ~20-30 min instead of waiting ~12h for the next dispatch |
-| `pipeline-asset-tasks.yml` | Nightly Apps Script + 6 PM PHT chain | Heavy (~40-90 min, job limit 180 min since 2026-10-29): asset_tasks → MVs → end-of-run dispatches. `downstream=all` (nightly 12:01 AM ET: export + Fri compliance + Mon invoicing/PO; the validator is NOT fired here), `validator` (6 PM PHT run fired by gmail-scraper on success: date-validator only), `none` |
+| `pipeline-asset-tasks.yml` | Nightly Apps Script + 6 PM PHT chain | Heavy (~40-90 min, job limit 180 min since 2026-10-29): asset_tasks → MVs → end-of-run dispatches. `downstream=all` (nightly 12:01 AM ET: export + Mon invoicing/PO; the validator is NOT fired here), `validator` (6 PM PHT run fired by gmail-scraper on success: date-validator + Fri weekly compliance since 2026-12-07), `none` |
 | `pipeline-asset-tasks-inc.yml` | Hourly GHA cron :20 (pilot); UTC-hour-05/06 run = strict audit gate | SHADOW: incremental asset-tasks walker → `*_inc` tables + drift audit (see below) |
 | `onpoint-daily-reports.yml` | `repository_dispatch` `onpoint-daily-reports` about every 15 min from the Apps Script 5-min rolling trigger (`scripts/daily_reports_trigger.gs`, since 2026-11-26); GHA cron :07/:22/:37/:52 kept as a backstop only (GitHub fired it ~3 times a day) | OnPoint daily reports (onpoint.ontel.co, where the team files and clocks in since 2026-11) -> `data_staging.stg_onpoint_daily_reports` + `stg_onpoint_users` (migration 293). Re-pulls the last 14 report dates each run (`workflow_dispatch` `days` for a backfill); DRMC reads them through `analytics.v_daily_report_approvals` / `v_hr_report_review` (migration 294). Failure email only |
 | `pipeline-open-items-data.yml` | Nightly Apps Script | OIR-scoped Swift snapshots + downstream report dispatch |
@@ -65,7 +65,8 @@ due). Logic check: `node scripts/sim_pipeline_trigger_scheduler.js`.
 
 Exact times live in `SCHEDULE` in `scripts/pipeline_trigger.gs`. The
 `pipeline-asset-tasks` workflow fires downstream dispatches at end-of-run
-(export, discrepancies, validator, weekly compliance). The
+(export, discrepancies, validator, weekly compliance; weekly compliance
+rides the 6 PM PHT second run on Fridays, ~5:35 AM EST / ~6:35 AM EDT). The
 `pipeline-open-items-data` workflow fires a downstream report email
 dispatch based on day-of-week.
 
