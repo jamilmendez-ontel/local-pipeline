@@ -39,15 +39,17 @@
  *               gmail-revenue-report (AR aging + sales; downstream: the
  *               Daily Finance report + COP invoice forecast chains)
  *   12:01 AM  — Asset Tasks (post-local-batch-retirement; downstream=all
- *               so export + Fri/Mon weeklies run at end-of-pipeline. The
- *               validator is NOT fired by this run since 2026-09-08.)
+ *               so export + the Mon weekly run at end-of-pipeline. The
+ *               validator is NOT fired by this run since 2026-09-08, and the
+ *               Fri weekly compliance moved to the SECOND run on 2026-12-07.)
  *   6:00 PM PHT (6 AM EDT / 5 AM EST) — Gmail Package Scraper
  *               (triggerPackageScrape → gmail-scraper package-scrape-daily).
  *               On success the scrape workflow fires pipeline-asset-tasks with
- *               downstream=validator (Asset Tasks SECOND run), which fires only
- *               date-validator-daily at its end. Chain: scraper -> asset tasks
- *               -> date-validator, since 2026-09-08. Skipped Sat/Sun ET by the
- *               scrape workflow, not by this trigger.
+ *               downstream=validator (Asset Tasks SECOND run), which fires
+ *               date-validator-daily at its end, plus weekly-compliance-audit
+ *               on Fridays (since 2026-12-07). Chain: scraper -> asset tasks
+ *               -> date-validator (+ Fri compliance), since 2026-09-08. Skipped
+ *               Sat/Sun ET by the scrape workflow, not by this trigger.
  *   02:00 AM  — Open Items Report Data (targeted_asset_tasks + _task_requirements;
  *               run after User Priorities is fresh. Create via own trigger.)
  *   5:00 AM & 5:00 PM — Calendar Events (twice daily; was 6 AM/6 PM, before that 12:30 AM once daily.
@@ -210,11 +212,10 @@ function triggerCalendarEvents() {
  * Schedule: 12:01 AM EST daily (time-driven trigger in Apps Script editor).
  *
  * Fires downstream dispatches at end-of-run:
- *   - pipeline-asset-tasks-export (same-repo)
- *   - date-validator-daily (cross-repo, requires DATE_VALIDATOR_DISPATCH_PAT)
- *   - weekly-compliance-audit (cross-repo, Fridays only, same PAT; this
- *     dispatch is gated to UTC-Fridays, so the compliance email and Google
- *     Chat post both go out once a week on Friday)
+ *   - pipeline-asset-tasks-export + pipeline-invoicing (same-repo)
+ *   - weekly-invoicing-po-tasks (cross-repo, Mondays only)
+ * The date-validator and the Friday weekly-compliance-audit are fired by the
+ * SECOND run (6 PM PHT chain, downstream=validator), not by this one.
  */
 function triggerAssetTasks() {
   return fireDispatch_('pipeline-asset-tasks');
