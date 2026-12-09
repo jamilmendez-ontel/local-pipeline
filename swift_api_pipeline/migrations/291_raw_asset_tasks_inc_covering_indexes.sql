@@ -3,10 +3,30 @@
 -- OntelDB disk IO: let the GCP walker's per-asset lookup and the project-wide attr
 -- heal read the index only, never the 6 GB raw heap.
 --
--- STATUS: NOT APPLIED. Apply outside the reload windows (12:01-1:15 AM, 5:05-6:00 AM ET)
---   and outside the 04:30 / 18:30 ET full walks. CREATE/DROP INDEX CONCURRENTLY and VACUUM
---   cannot run in a transaction block: run each statement on its own through MCP
---   execute_sql (not apply_migration), in order, checking indisvalid after each CREATE.
+-- STATUS: APPLIED 2026-12-09 02:20-02:27 AM ET, verified. Run after the GCP nightly audit
+--   (02:00 ET) and before the 5 AM ET asset run; the full walks are paused since 2026-11-11.
+--   CREATE/DROP INDEX CONCURRENTLY and VACUUM cannot run in a transaction block, so each
+--   statement ran on its own, in order, from a local psycopg2 session through the Supabase
+--   SESSION pooler (aws-0-ap-southeast-1:5432) with `SET statement_timeout = 0` in-session.
+--   Not MCP execute_sql: a client timeout mid-build would leave an INVALID index. The pooler
+--   ignores startup `-c` options, so the SET has to be in-session. A new index had to be
+--   indisvalid before its old index was dropped.
+--
+-- EVIDENCE (2026-12-09)
+--   Timings: asset_cov build 130 s, project_cov build 118 s, old drops 0 s each,
+--     VACUUM (ANALYZE) raw 142 s, stg_assets_inc 1 s. 0 invalid indexes after. The walker
+--     kept writing during the build (last raw write 02:20:58 ET).
+--   Sample asset (76 rows), EXPLAIN (ANALYZE, BUFFERS) of the walker lookup:
+--     before: Index Scan using idx_raw_asset_tasks_inc_asset, 30 buffers (26 read), 5.7 ms
+--     after:  Index Only Scan using idx_raw_asset_tasks_inc_asset_cov, Heap Fetches 0,
+--             8 buffers (6 read), 2.0 ms
+--   Index sizes: asset 52 MB -> asset_cov 430 MB; project 77 MB -> project_cov 374 MB
+--     (+675 MB total, more than the ~+250 MB estimated below: the raw table grew to 7.5 GB
+--     and the INCLUDE columns are long text ids). Database 52 GB.
+--   reloptions set on both tables (raw 0.01/0.01/0.02, stg_assets_inc 0.02/0.02).
+--   pg_stat_statements baseline for the lookup at 02:27 ET (stats reset 2026-12-01 23:00 UTC):
+--     calls 657,556, shared_blks_read 40,568,709 (~310 GB), hit 3,254,981 (7% hit rate).
+--     Compare the read growth per call from here on.
 --
 -- WHY (pg_stat_statements 2026-11-04 10:02 UTC -> 11-06 ~12:00 UTC)
 --   * #1 IO statement: platform_core.asset_walk select_stored_tasks
