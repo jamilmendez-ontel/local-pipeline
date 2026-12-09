@@ -256,3 +256,91 @@ def test_clean_outcome_no_email_when_email_on_success_false(monkeypatch):
         return PipelineOutcome(run_id="r1")
     main.run_pipeline_with_notification(func, "asset_tasks", send_email=True, email_on_success=False)
     assert "overall_status" not in sent  # clean SUCCESS suppressed when email_on_success=False
+
+
+# ---------------------------------------------------------------------------
+# clear_old_raw_data: one guarded DELETE per project (2026-12-09 Disk IO review)
+
+from extract_asset_tasks import AssetTaskExtractor, _status_rowcount
+
+
+class _GuardDB:
+    """Fake db whose execute_guarded mimics the transaction: the accept
+    callback sees 'DELETE <old_rows>' and the call reports commit/rollback."""
+    def __init__(self, old_rows_by_did):
+        self.old = dict(old_rows_by_did)
+        self.calls = []        # (sql, params, committed)
+        self.counts = 0        # any separate COUNT(*) would land in fetchval
+
+    def execute_guarded(self, sql, *params, accept, statement_timeout=None):
+        status = f"DELETE {self.old.get(params[0], 0)}"
+        ok = bool(accept(status))
+        if ok:
+            self.old[params[0]] = 0
+        self.calls.append((sql, params, ok))
+        return ok, status
+
+    def fetchval(self, *a, **k):
+        self.counts += 1
+        raise AssertionError("cleanup must not run a separate COUNT(*)")
+
+
+def _cleanup_extractor(db):
+    ex = AssetTaskExtractor.__new__(AssetTaskExtractor)
+    ex.db = db
+    ex.run_id = "run-current"
+    return ex
+
+
+PROJECTS = [{"project_name": "TS13", "project_did": "d13"},
+            {"project_name": "TS14", "project_did": "d14"}]
+
+
+def test_status_rowcount_parses_and_fails_safe():
+    assert _status_rowcount("DELETE 41234") == 41234
+    assert _status_rowcount("DELETE 0") == 0
+    assert _status_rowcount(None) == -1
+    assert _status_rowcount("garbage") == -1
+
+
+def test_cleanup_commits_when_new_meets_threshold():
+    db = _GuardDB({"d13": 1000})
+    skipped = _cleanup_extractor(db).clear_old_raw_data(PROJECTS[:1], {"TS13": 900}, [])
+    assert skipped == []
+    sql, params, ok = db.calls[0]
+    assert ok and params == ("d13", "run-current")
+    assert sql.startswith("DELETE FROM") and "run_id != $2" in sql
+    assert db.counts == 0
+
+
+def test_cleanup_rolls_back_below_threshold_and_keeps_old_rows():
+    db = _GuardDB({"d13": 1000})
+    skipped = _cleanup_extractor(db).clear_old_raw_data(PROJECTS[:1], {"TS13": 899}, [])
+    assert db.calls[0][2] is False
+    assert db.old["d13"] == 1000                       # rolled back
+    assert skipped == [("TS13", "below threshold (899/1000)", 899)]
+
+
+def test_cleanup_with_no_old_rows_commits():
+    db = _GuardDB({})
+    assert _cleanup_extractor(db).clear_old_raw_data(PROJECTS[:1], {"TS13": 5}, []) == []
+    assert db.calls[0][2] is True
+
+
+def test_cleanup_unreadable_status_never_commits():
+    ex = _cleanup_extractor(_GuardDB({}))
+    assert ex._cleanup_allowed(10, -1) is False
+
+
+def test_cleanup_each_project_judged_on_its_own():
+    db = _GuardDB({"d13": 1000, "d14": 1000})
+    skipped = _cleanup_extractor(db).clear_old_raw_data(PROJECTS, {"TS13": 950, "TS14": 100}, [])
+    assert [c[2] for c in db.calls] == [True, False]
+    assert [s[0] for s in skipped] == ["TS14"]
+
+
+def test_cleanup_skips_failed_and_zero_row_projects_without_touching_db():
+    db = _GuardDB({"d13": 1000, "d14": 1000})
+    skipped = _cleanup_extractor(db).clear_old_raw_data(PROJECTS, {"TS13": 950, "TS14": 0}, ["TS13"])
+    assert db.calls == []
+    assert {s[0] for s in skipped} == {"TS13", "TS14"}
