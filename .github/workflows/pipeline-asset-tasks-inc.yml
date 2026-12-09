@@ -152,12 +152,15 @@ jobs:
       # Budget (part of the 2026-07-20 depletion). Daytime audits also
       # only ever showed v1-lag timing skew (the shadow is FRESHER than
       # stg_asset_tasks between reloads) — noise, not evidence; the
-      # cutover PASS streak is judged on the gate run alone. Scheduled
-      # runs therefore audit ONLY on the strict gate run; manual and
-      # repository dispatches still audit every time.
+      # cutover PASS streak is judged on the gate run alone.
+      # 2026-12-07: the gate lives on GCP (ontel-data-platform
+      # swift-sync-audit-daily, 02:00 ET, all 8 projects, newer doctrine
+      # rules). This old 3-project audit wrote stray FAIL rows into the
+      # same pipeline.inc_audit_results table, so it now runs ONLY on a
+      # manual workflow_dispatch (never on schedule or repository_dispatch).
       - name: Drift audit vs current pipeline
         id: audit
-        if: github.event_name != 'schedule' || steps.resolve.outputs.strict_audit == 'true'
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: ${{ steps.resolve.outputs.strict_audit != 'true' }}
         working-directory: ${{ env.PIPELINE_DIR }}
         env:
