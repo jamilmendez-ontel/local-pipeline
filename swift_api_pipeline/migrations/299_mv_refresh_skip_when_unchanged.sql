@@ -11,6 +11,8 @@
 --   NULL for mv_hr_report_review (clock detected). Live calls: timer rollup 1st call rebuilt
 --   (7.21 s), 2nd skipped (0.04 s); DR rollup gate rebuilt (0.65 s) then skipped (0.04 s).
 --   Baseline to compare (pgss 12-01..12-09): cron 9 = 5,184 blocks/call, cron 11 = 10,369.
+--   AMENDED 2026-12-09 (review): clock regex also catches current_time, localtime and age(),
+--   which read the clock inside pg_catalog; only mv_source_signature re-created.
 --
 -- WHY (2026-12-09 Disk IO review, after the 12-09 Disk IO Budget alert)
 --   pg_stat_statements 12-01..12-09 (7.4 days):
@@ -107,7 +109,7 @@ BEGIN
   SELECT EXISTS (
            SELECT 1 FROM unnest(v_rels) r(oid) JOIN pg_class c ON c.oid = r.oid
             WHERE c.relkind IN ('v', 'm')
-              AND pg_get_viewdef(c.oid) ~* '(\mnow\(|current_date|current_timestamp|localtimestamp|clock_timestamp|statement_timestamp|transaction_timestamp|timeofday|\mrandom\()')
+              AND pg_get_viewdef(c.oid) ~* '(\mnow\(|current_date|current_time|localtime|clock_timestamp|statement_timestamp|transaction_timestamp|timeofday|\mage\(|\mrandom\()')
       OR EXISTS (
            SELECT 1 FROM unnest(v_rels) r(oid)
              JOIN pg_rewrite rw ON rw.ev_class = r.oid
