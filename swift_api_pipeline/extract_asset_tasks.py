@@ -33,6 +33,15 @@ ABNORMAL_DROP_PCT = 0.10    # flag a project if its rows drop > 10% vs the previ
 PROJECT_TIMEOUT_SECONDS = 3600  # Max 1 hour per project extraction
 
 
+def _status_rowcount(status) -> int:
+    """Row count from an asyncpg command status such as 'DELETE 41234'.
+    -1 when it cannot be read; the cleanup check treats that as "do not commit"."""
+    try:
+        return int(str(status).rsplit(" ", 1)[-1])
+    except (ValueError, TypeError):
+        return -1
+
+
 def detect_abnormal_counts(current_counts, baseline_counts, drop_pct=ABNORMAL_DROP_PCT):
     """Return sorted project names whose row count looks abnormal.
 
@@ -401,6 +410,25 @@ class AssetTaskExtractor(BaseExtractor):
     # New run must have at least 90% of old run rows to allow cleanup
     CLEANUP_ROW_THRESHOLD = 0.90
 
+    def _cleanup_allowed(self, new_count: int, old_count: int) -> bool:
+        """The per-project safety check: keep old rows when the new extract is
+        below CLEANUP_ROW_THRESHOLD of them (no old rows -> nothing to protect).
+        An unreadable old count (-1) never allows the cleanup."""
+        if old_count < 0:
+            return False
+        return not (old_count > 0 and new_count < old_count * self.CLEANUP_ROW_THRESHOLD)
+
+    def _delete_old_rows_guarded(self, project_did: str, run_id_str: str, new_count: int):
+        """DELETE this project's old-run rows in one transaction; commit only if
+        _cleanup_allowed(new_count, deleted). Returns (committed, old_count)."""
+        committed, status = self.db.execute_guarded(
+            f'DELETE FROM {SCHEMA_RAW}.raw_asset_tasks '
+            f'WHERE project_did = $1 AND run_id != $2',
+            project_did, run_id_str,
+            accept=lambda s: self._cleanup_allowed(new_count, _status_rowcount(s)),
+        )
+        return committed, _status_rowcount(status)
+
     def clear_old_raw_data(self, projects: List[Dict], project_rows: dict, failed_projects: list):
         """Clear old raw data per project, only for projects that passed extraction.
 
@@ -447,13 +475,18 @@ class AssetTaskExtractor(BaseExtractor):
                 kept_count += 1
                 continue
 
-            old_count = self.db.fetchval(
-                f'SELECT COUNT(*) FROM {SCHEMA_RAW}.raw_asset_tasks '
-                f'WHERE project_did = $1 AND run_id != $2',
-                did, run_id_str
-            ) or 0
+            # One pass over the partition instead of two (2026-12-09 Disk IO
+            # review): the DELETE's own row count is the old-row count, and the
+            # 90% check decides inside the same transaction. Below threshold ->
+            # roll back, so the old rows stay exactly as the old COUNT-then-
+            # DELETE flow left them. Each partition holds one project, so the
+            # separate COUNT(*) re-read the whole partition (~0.8 GB) every time.
+            committed, old_count = retry_db(
+                lambda d=did, rid=run_id_str, n=new_count: self._delete_old_rows_guarded(d, rid, n),
+                description=f"delete old raw data for {project_name}"
+            )
 
-            if old_count > 0 and new_count < old_count * self.CLEANUP_ROW_THRESHOLD:
+            if not committed:
                 logger.warning(
                     f"[{project_name}] Cleanup skipped: new={new_count:,}, "
                     f"old={old_count:,} (below {self.CLEANUP_ROW_THRESHOLD:.0%} threshold). "
@@ -465,15 +498,7 @@ class AssetTaskExtractor(BaseExtractor):
 
             logger.info(
                 f"[{project_name}] Verified: new={new_count:,}, old={old_count:,}. "
-                f"Cleaning up old partition data."
-            )
-            retry_db(
-                lambda d=did, rid=run_id_str: self.db.execute(
-                    f'DELETE FROM {SCHEMA_RAW}.raw_asset_tasks '
-                    f'WHERE project_did = $1 AND run_id != $2',
-                    d, rid
-                ),
-                description=f"delete old raw data for {project_name}"
+                f"Old partition data cleaned up."
             )
             cleaned_count += 1
 

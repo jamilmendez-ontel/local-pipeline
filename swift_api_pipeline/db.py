@@ -302,6 +302,35 @@ class PipelineDB:
                 return await conn.fetchval(query, *args, column=column, timeout=effective_timeout)
         return self._run(_do())
 
+    def execute_guarded(self, query: str, *args, accept, statement_timeout: int = None) -> Tuple[bool, str]:
+        """Run one statement in a transaction and commit only if accept(status) is True.
+
+        `accept` receives the asyncpg status string (e.g. "DELETE 41234") and
+        returns True to commit or False to roll back. Returns (committed, status).
+        Lets a caller use a DELETE's own row count as its safety check instead
+        of a separate COUNT(*) that reads the same rows a second time.
+        """
+        async def _do():
+            async with self._pool.acquire() as conn:
+                if statement_timeout is not None:
+                    await conn.execute(f"SET statement_timeout = '{statement_timeout}s'")
+                else:
+                    await conn.execute(self._TIMEOUT_SQL)
+                tr = conn.transaction()
+                await tr.start()
+                try:
+                    status = await conn.execute(query, *args, timeout=statement_timeout or None)
+                    ok = bool(accept(status))
+                except BaseException:
+                    await tr.rollback()
+                    raise
+                if ok:
+                    await tr.commit()
+                else:
+                    await tr.rollback()
+                return ok, status
+        return self._run(_do())
+
     def executemany(self, query: str, args: Sequence[Sequence], timeout: float = None) -> None:
         """Execute a query for each set of args."""
         async def _do():
