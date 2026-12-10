@@ -3,7 +3,9 @@
 -- Schedule mismatch view (DRMC /hr/schedule-mismatches, ontel-people #90): US-hours roles match on
 -- either their roster PHT clock or that clock moved by the US DST offset (the 296 tardy rule).
 --
--- STATUS: NOT APPLIED (dry run only, 2026-12-10 ~03:50 AM ET, rolled back; live md5 unchanged).
+-- STATUS: APPLIED 2026-12-10 03:47 AM ET on Jamil's go, session pooler, md5 guard (out/m300/gen.py --apply,
+--   log out/m300/apply_2026-12-10.log). VERIFIED live: md5 9a0fa88aad29b9660beb29776684f5d4, needs_review 6,
+--   75 rows, grants postgres + service_role.
 --
 -- WHY
 --   * reference.ref_employees.shift_time_in_pht / _out_pht hold one PHT clock per person, set under
