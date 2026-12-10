@@ -485,6 +485,26 @@ Gmail/Calendar/Sheets pipelines. In GHA they're injected from secrets
 Supabase MCP `apply_migration` or `psql`. Migrations are
 versioned 000+ at time of writing.
 
+OntelDB Disk IO budget work (2026-11 / 2026-12): 291 swaps the two plain indexes on
+`data_raw.raw_asset_tasks_inc` for covering ones (`(asset_did) INCLUDE (task_did,
+last_updated, project_did)` and `(project_did) INCLUDE (task_did, asset_did)`) so the GCP
+walker's per-asset lookup is an index-only scan (~62 -> ~4.6 blocks read per call), plus
+tighter autovacuum settings on that table and `stg_assets_inc`; applied 2026-12-09 through the
+session pooler, not MCP (a CONCURRENTLY build cut off by a client timeout leaves an INVALID
+index). 292 makes the hourly TS sheet feed (`fn_sheet_feed_build_ts_asset_tasks`, cron 41)
+skip when `stg_asset_tasks` has not loaded since its last build (applied 2026-11-06). 298
+rewrites `analytics.member_weekly_task_mix` to filter on a plain `start_time` range equal to
+the ET-date window, so it uses the index (identical output). 299 adds
+`pipeline.mv_refresh_state`, `pipeline.mv_source_signature()` and
+`pipeline.refresh_mv_if_changed()`: `refresh_dr_task_rollup_safe` (cron 9) and
+`refresh_timer_day_rollup_safe` (cron 11) rebuild their MV only when a base table changed
+(or hourly regardless); a tree that reads the clock (`mv_hr_report_review`) always rebuilds.
+Rollback for 299 is `299_..._ROLLBACK.sql`. In the same PR (#140) the v1 asset-tasks
+`clear_old_raw_data` became one guarded DELETE per project (`PipelineDB.execute_guarded`):
+the DELETE's own row count is the old-row count, and it commits only if this run extracted at
+least 90% as many rows for the project (no old rows always passes); below that, or with an
+unreadable count, it rolls back and the old rows stay.
+
 Duplicate-group rule since 2026-09-17: ONLY the member removes timer entries. A
 member's Remove or Edit touches exactly the entry acted on; the system never writes an
 `entry_removals` row and never rejects a sibling. After each action the resolver
