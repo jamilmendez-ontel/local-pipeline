@@ -13,7 +13,17 @@ the check never depends on the PAT it is watching):
      token that dies in only one project is caught too:
        - Pipeline: Daily Reports (Rolling)  <- ontel account, daily_reports_trigger.gs
        - Pipeline: User Priorities          <- nanoninth account, pipeline_trigger.gs
-  A check is breached when its newest dispatch run is older than 30 minutes.
+  3. OnPoint Daily Reports (DRMC feed): dispatched about every 15 minutes by
+     the same daily_reports_trigger.gs (ONPOINT_LAST_DISPATCH_MS, inside its
+     own try/catch, so it can fail while the Rolling heartbeat stays green).
+  A check is breached when its newest dispatch run is older than 30 minutes
+  (45 for OnPoint Daily Reports, see CHECK_THRESHOLDS).
+
+OnPoint Daily Reports threshold evidence (2026-11-30 to 2026-12-11, 979
+dispatch runs): normal gaps 15-20 min; outliers 68.3 min (2026-12-02 17:03 UTC,
+the missed-runs gap the weekly report names), 35.0 and 33.4 min. The GHA cron
+backstop is not a cover: it ran 21 times in those 11 days. 45 min catches the
+68-min gap and stays quiet on the 33-35 min ones.
 
 Threshold evidence (30 days, 2026-09-26 to 2026-10-26, 20,567 dispatch runs):
 dispatches arrive 24/7 including weekends, no quiet windows. Largest gap
@@ -70,6 +80,13 @@ CHECKS = {
     ANY_DISPATCH: None,
     "Pipeline: Daily Reports (Rolling)": "daily-reports-rolling.yml",
     "Pipeline: User Priorities": "pipeline-priorities.yml",
+    "Pipeline: OnPoint Daily Reports": "onpoint-daily-reports.yml",
+}
+# Per-check thresholds (minutes) for checks whose normal cadence is slower than
+# the 5-min heartbeats. Used only at the default --threshold-min; any other
+# value applies to every check (threshold_min=0 exercises the email path).
+CHECK_THRESHOLDS = {
+    "Pipeline: OnPoint Daily Reports": 45,
 }
 ET = ZoneInfo("America/New_York")
 
@@ -85,6 +102,13 @@ def parse_ts(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def threshold_for(name, threshold_min=THRESHOLD_MIN):
+    """Effective threshold for one check (see CHECK_THRESHOLDS)."""
+    if threshold_min == THRESHOLD_MIN:
+        return CHECK_THRESHOLDS.get(name, threshold_min)
+    return threshold_min
+
+
 def evaluate(newest, now, threshold_min=THRESHOLD_MIN):
     """newest: {check_name: datetime|None}. Returns (ages, breaches).
 
@@ -98,7 +122,7 @@ def evaluate(newest, now, threshold_min=THRESHOLD_MIN):
             continue
         age = (now - ts).total_seconds() / 60.0
         ages[name] = age
-        if age > threshold_min:
+        if age > threshold_for(name, threshold_min):
             breaches.append(name)
     return ages, sorted(breaches)
 
@@ -153,8 +177,9 @@ def build_email(action, ages, newest, breaches, now, threshold_min=THRESHOLD_MIN
         tag = "still stopped" if action == "remind" else "STOPPED"
         subject = f"Dispatch cadence: repository_dispatch runs {tag} ({len(breaches)} check(s))"
         head = [f"Dispatch cadence watcher: dispatches {tag}",
-                f"No repository_dispatch run newer than {threshold_min:g} minutes "
-                f"for: {', '.join(_label(b) for b in breaches)}."]
+                "No repository_dispatch run within the threshold for: "
+                + ", ".join(f"{_label(b)} ({threshold_for(b, threshold_min):g} min)"
+                            for b in breaches) + "."]
     lines = head + ["", f"Checked at: {now_et:%Y-%m-%d %I:%M %p} ET", ""]
     for name in CHECKS:
         if name not in ages:
@@ -172,6 +197,12 @@ def build_email(action, ages, newest, breaches, now, threshold_min=THRESHOLD_MIN
             "ontel account daily_reports_trigger; User Priorities = nanoninth "
             "account pipeline_trigger. Also check the Apps Script trigger list "
             "and executions.",
+            "If ONLY OnPoint Daily Reports is breached: the Rolling trigger still "
+            "runs, so look at its onpoint-daily-reports branch in the Apps Script "
+            "executions log (the try/catch logs the dispatch error) and the "
+            "ONPOINT_LAST_DISPATCH_MS Script Property. DRMC's OnPoint reports "
+            "are stale until it dispatches again; a manual catch-up is "
+            "gh workflow run onpoint-daily-reports.yml -R jamilmendez-ontel/local-pipeline.",
             "Rotation map: every GITHUB_TOKEN Script Property (six ontel projects "
             "+ nanoninth pipeline_trigger) and the GHA secrets "
             "DATE_VALIDATOR_DISPATCH_PAT (local-pipeline) and COP_DISPATCH_PAT "

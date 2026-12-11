@@ -9,7 +9,8 @@ name: "Watch: Dispatch Cadence"
 #
 # Checks: newest dispatch run of any workflow + the two 5-min heartbeats
 # (Daily Reports Rolling = ontel Apps Script, User Priorities = nanoninth
-# Apps Script), each breached past 30 min. 30 days of history: dispatches run
+# Apps Script), each breached past 30 min, plus the OnPoint Daily Reports feed
+# (same Rolling trigger, about every 15 min) breached past 45 min. 30 days of history: dispatches run
 # 24/7, worst normal gap 5.6 min overall / 10 min per heartbeat.
 #
 # Every 15 min at off-peak minutes (GHA cron is often late near :00). State

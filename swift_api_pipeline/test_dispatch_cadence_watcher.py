@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from dispatch_cadence_watcher import (
     ANY_DISPATCH,
+    CHECKS,
     build_email,
     decide,
     evaluate,
@@ -15,6 +16,7 @@ from dispatch_cadence_watcher import (
 NOW = datetime(2026, 10, 26, 12, 0, 0, tzinfo=timezone.utc)
 DR = "Pipeline: Daily Reports (Rolling)"
 UP = "Pipeline: User Priorities"
+OPR = "Pipeline: OnPoint Daily Reports"
 
 
 def newest(any_min, dr_min, up_min):
@@ -62,6 +64,52 @@ def test_no_runs_at_all_is_a_breach():
 
 def test_custom_threshold():
     assert evaluate(newest(12, 1, 1), NOW, threshold_min=10)[1] == [ANY_DISPATCH]
+
+
+# --- OnPoint Daily Reports (45-min check) ---------------------------------
+
+def with_opr(opr_min, base=(2, 2, 2)):
+    nw = newest(*base)
+    nw[OPR] = None if opr_min is None else NOW - timedelta(minutes=opr_min)
+    return nw
+
+
+def test_opr_is_watched_on_its_own_workflow():
+    assert CHECKS[OPR] == "onpoint-daily-reports.yml"
+
+
+def test_opr_normal_and_seen_outliers_stay_green():
+    # 2026-11-30..12-11: normal 15-20 min, outliers 33.4 and 35.0 min.
+    for m in (15, 20, 33.4, 35.0, 45):
+        assert evaluate(with_opr(m), NOW)[1] == [], m
+
+
+def test_opr_dec2_gap_breaches_while_heartbeats_green():
+    # 2026-12-02: 68.3 min with no OnPoint dispatch, Rolling still dispatching.
+    ages, breaches = evaluate(with_opr(46), NOW)
+    assert breaches == [OPR]
+    assert evaluate(with_opr(68.3), NOW)[1] == [OPR]
+
+
+def test_opr_missing_runs_is_a_breach():
+    assert evaluate(with_opr(None), NOW)[1] == [OPR]
+
+
+def test_non_default_threshold_applies_to_every_check():
+    # threshold_min=0 is the workflow's "exercise the email path" input.
+    assert evaluate(with_opr(1), NOW, threshold_min=0)[1] == sorted([ANY_DISPATCH, DR, UP, OPR])
+    # Heartbeats keep their 30 min at the default.
+    assert evaluate(with_opr(1, base=(2, 31, 2)), NOW)[1] == [DR]
+
+
+def test_opr_alert_email_names_its_threshold_and_runbook():
+    nw = with_opr(68.3)
+    ages, breaches = evaluate(nw, NOW)
+    subject, body = build_email("alert", ages, nw, breaches, NOW)
+    assert "1 check(s)" in subject
+    assert f"{OPR} (45 min)" in body
+    assert f"[BREACHED] {OPR}: newest run 68 minutes ago" in body
+    assert "ONPOINT_LAST_DISPATCH_MS" in body
 
 
 # --- decide (no email storm) -----------------------------------------------
