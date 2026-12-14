@@ -505,6 +505,16 @@ the DELETE's own row count is the old-row count, and it commits only if this run
 least 90% as many rows for the project (no old rows always passes); below that, or with an
 unreadable count, it rolls back and the old rows stay.
 
+Member names in DRMC (since 301, 2026-12-11): a report's member name comes from its Swift Daily
+Report asset (`Name_<emp_id>`), then the roster. When a member changes surname, rename the asset in
+Swift and dispatch `daily-reports-rolling.yml`; rows outside the 30-day window need a targeted
+`asset_name` UPDATE (the Aug 30 recipe). When the asset CANNOT be renamed, add a row to
+`reference.ref_employee_display_name` (emp_id, display_name, reason, set_by): migration 301 makes
+`analytics.v_daily_report_approvals` (member name and "Approved by") and
+`analytics.v_employee_directory` (`report_display_name`) read it first, so the rolling extractor's
+`asset_name` refresh cannot undo it. `mv_hr_report_review` picks it up on its next cron 9 build
+(within 5 min). First row: 200202 Rie Dilla -> Rie Pariscal. Rollback `301_..._ROLLBACK.sql`.
+
 Duplicate-group rule since 2026-09-17: ONLY the member removes timer entries. A
 member's Remove or Edit touches exactly the entry acted on; the system never writes an
 `entry_removals` row and never rejects a sibling. After each action the resolver
