@@ -65,14 +65,14 @@ def get_existing_received_timestamps(db) -> set:
     return loaded_email_timestamps(db, "raw_sales_detail")
 
 
-def get_reported_missing_timestamps(db) -> set:
-    """Email timestamps already reported as having no sales attachment (alert once)."""
+def get_reported_timestamps(db) -> set:
+    """Email timestamps already reported as having no usable sales file (alert once)."""
     rows = db.fetch(
         f"SELECT DISTINCT to_char((metadata->>'email_received_date')::timestamptz AT TIME ZONE 'UTC', "
         f"'YYYY-MM-DD HH24:MI:SS') AS ts "
         f"FROM {SCHEMA_PIPELINE}.pipeline_runs "
         f"WHERE pipeline_name = 'sales_detail_extract' "
-        f"AND metadata->>'skip_reason' = 'no_sales_attachment'"
+        f"AND metadata->>'skip_reason' IN ('no_sales_attachment', 'parse_error', 'no_rows')"
     )
     return {row["ts"] for row in rows}
 
@@ -111,12 +111,12 @@ def complete_pipeline_run(db, run_id: str, status: str, records: int = None, err
     )
 
 
-def record_missing_attachment(db, received_date, filenames: list):
-    """Record an email without a sales attachment so it is reported only once."""
+def record_unusable_email(db, received_date, reason: str, filenames: list):
+    """Record an email without a usable sales file so it is reported only once."""
     run_id = str(uuid.uuid4())
     start_pipeline_run(db, run_id, metadata={
         "email_received_date": received_date.isoformat(),
-        "skip_reason": "no_sales_attachment",
+        "skip_reason": reason,
         "attachments": filenames,
     })
     complete_pipeline_run(db, run_id, "skipped", records=0)
@@ -159,7 +159,7 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
     if existing_timestamps:
         logger.info(f"Found {len(existing_timestamps)} existing received timestamps in raw_sales_detail")
 
-    reported_missing = get_reported_missing_timestamps(db)
+    reported = get_reported_timestamps(db)
     alert_cutoff = datetime.now(timezone.utc) - timedelta(days=ALERT_MAX_AGE_DAYS)
 
     # Gmail authentication
@@ -191,6 +191,16 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
     problems = []
     load_failures = []
 
+    def report_once(received_date, ts: str, reason: str, message: str, filenames: list):
+        """Turn the run red for a recent email with no usable file, once per email."""
+        if received_date < alert_cutoff or ts in reported:
+            return
+        problems.append(f"{ts} UTC: {message}")
+        try:
+            record_unusable_email(db, received_date, reason, filenames)
+        except Exception as rec_err:
+            logger.error(f"  Could not record the problem (will report again): {rec_err}")
+
     with tempfile.TemporaryDirectory() as tmp_dir:
         for details in message_details:
             msg_id = details["id"]
@@ -206,16 +216,11 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
             if not filepath:
                 logger.warning("  No sales attachment found -- skipping")
                 total_skipped += 1
-                if received_date >= alert_cutoff and received_ts_str not in reported_missing:
-                    filenames = [p["filename"] for p in details["parts"]]
-                    problems.append(
-                        f"{received_ts_str} UTC: no Sales by Product/Service or Sales by Date file "
-                        f"attached (found: {', '.join(filenames) or 'none'})"
-                    )
-                    try:
-                        record_missing_attachment(db, received_date, filenames)
-                    except Exception as rec_err:
-                        logger.error(f"  Could not record the missing file (will report again): {rec_err}")
+                filenames = [p["filename"] for p in details["parts"]]
+                report_once(
+                    received_date, received_ts_str, "no_sales_attachment",
+                    f"no Sales by Product/Service or Sales by Date file attached "
+                    f"(found: {', '.join(filenames) or 'none'})", filenames)
                 continue
 
             filename = os.path.basename(filepath)
@@ -243,8 +248,8 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
                 as_of_date, rows = parse_sales_excel(filepath)
             except Exception as e:
                 logger.error(f"  Parse error: {e}")
-                if received_date >= alert_cutoff:
-                    problems.append(f"{received_ts_str} UTC {filename}: parse error, will retry: {e}")
+                report_once(received_date, received_ts_str, "parse_error",
+                            f"{filename}: parse error: {e}", [filename])
                 total_errors += 1
                 continue
 
@@ -259,6 +264,14 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
             if newer_email_loaded(received_date, existing_timestamps, ET_TZ):
                 logger.info("  SKIPPED -- a later email of the same day is already loaded")
                 total_skipped += 1
+                continue
+
+            if not rows:
+                logger.error("  No sales rows found in the file -- nothing loaded")
+                total_errors += 1
+                report_once(received_date, received_ts_str, "no_rows",
+                            f"{filename}: no sales rows found (layout changed, or a day without sales)",
+                            [filename])
                 continue
 
             run_id = str(uuid.uuid4())
