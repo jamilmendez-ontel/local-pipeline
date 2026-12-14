@@ -92,7 +92,7 @@ If there is no package scrape on a Friday, there is no weekly compliance report 
 Reports and the date validator live in their own repositories.
 
 ## 5. Key journeys
-**Asset tasks.** Each TS project is read in parallel. A failed project is retried up to 3 times, 5 minutes apart. The run compares row counts with the last run; a drop of more than 10% should turn the email red and hold back the export (the comparison is repaired in PR #151). Then assets and tasks are merged, `asset_did` is filled in and the views refresh. Known gap: [02 §11](./02-technical-requirements.md#11-known-technical-gaps).
+**Asset tasks.** Each TS project is read in parallel. A failed project is retried up to 3 times, 5 minutes apart. The run compares row counts with the last run; a drop of more than 10% turns the email red and holds back the export. A project that failed, came back empty or dropped keeps its last good rows. Then assets and tasks are merged, `asset_did` is filled in and the views refresh.
 
 **Revenue email.** Apps Script finds the unread email and starts the workflow. AR aging loads first, then sales. An email is keyed by its received time, so it loads once. A second email on the same Eastern day replaces the first in staging.
 
