@@ -21,6 +21,7 @@
 |---|---|---|
 | Sales: accept the by-date export, warn on a missing file (#147) | Open | One approval |
 | Gmail loads: retry a load that failed partway (#148) | Open, on top of #147 | Merge after #147 |
+| Asset tasks: keep a project that did not load, repair the drop alarm (#151) | Open | One approval |
 | Row level security on the remaining tables (#149, migration 304) | Applied; file in the PR | One approval |
 | Shift rule for US daylight saving (#146, migration 303) | Applied; approved | Merge |
 | Reliable trigger for the cadence watcher (#145, migration 302) | Applied, switched off | Owner stores the token, then activate, then merge |
@@ -35,7 +36,6 @@
 
 ## 4. Backlog
 ### Reliability (first)
-- Keep a failed project's tasks in `stg_asset_tasks` and `stg_assets` ([02 §11](./02-technical-requirements.md#11-known-technical-gaps)).
 - Stop a priorities load when a page fails, and add a row floor.
 - Download targeted report data before replacing the old rows.
 - Run the Python tests in CI.

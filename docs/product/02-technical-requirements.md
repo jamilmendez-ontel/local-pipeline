@@ -141,7 +141,8 @@ The cadence watcher must never be started by the token it watches.
 ## 11. Known technical gaps
 | Gap | Risk | Suggested fix |
 |---|---|---|
-| **A TS project that fails to download disappears from `stg_asset_tasks` until the next good run.** The merge removes every task missing from the run, including those of the failed project (`transform.py`, `build_asset_tasks_merge_sql`). The run note says "old data retained", which is true only for the raw table | Happened on 2026-10-24 (TS19, TS20), 2026-10-27 and 2026-11-02 (TS20); up to about a day each | Limit the removal to projects that loaded. `stg_assets` needs the same fix: it is rebuilt from the same run |
+| **A TS project that fails to download disappears from `stg_asset_tasks` until the next good run.** The merge removes every task missing from the run, including those of the failed project (`transform.py`, `build_asset_tasks_merge_sql`). The run note says "old data retained", which is true only for the raw table | Happened on 2026-10-24 (TS19, TS20), 2026-10-27 and 2026-11-02 (TS20); up to about a day each | Fix in PR #151: projects that did not load keep their rows. Remove this row when it merges |
+| The alarm for a drop of more than 10% has not fired since June: the saved row counts cannot be read back | A short load is not noticed | Fix in PR #151 |
 | A priorities pull that gives up on a page is loaded as complete (`extract.py`), and the missing rows are removed | Two sudden drops seen (2026-09-16: 11,884 to 6,362; 2026-10-25: 11,028 to 7,461), cause not confirmed | Raise when a page fails; add a row floor |
 | Targeted report tables are cleared before the download starts | An outage leaves the Open Items data empty | Download first, then replace |
 | The Swift daily-report client reuses its old token after a 401 | A long run could fail when the token expires | Force a new login |
