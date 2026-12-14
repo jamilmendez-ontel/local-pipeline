@@ -1,5 +1,5 @@
 -- =============================================================================
--- 302_employee_shifts_us_dst.sql
+-- 303_employee_shifts_us_dst.sql
 -- My Timers shift-end reminder goes out an hour early on US standard time (My Timers feedback
 -- ticket 1, 2026-11-27): the roster view says who follows the US clock.
 --
@@ -30,7 +30,7 @@
 --   on 2026-12-14; the block below stops when it differs. No view depends on it.
 --
 -- ROLLBACK (after the ontel-my-timers functions are rolled back)
---   302_employee_shifts_us_dst_ROLLBACK.sql
+--   303_employee_shifts_us_dst_ROLLBACK.sql
 --
 -- VERIFY AFTER
 --   select count(*) filter (where follows_us_dst) from analytics.v_employee_shifts where is_active;
@@ -42,7 +42,7 @@ BEGIN;
 DO $$
 BEGIN
   IF md5(pg_get_viewdef('analytics.v_employee_shifts'::regclass)) <> '59f467a44458e66966903af6a179136c' THEN
-    RAISE EXCEPTION '302: analytics.v_employee_shifts is not the definition of migration 295';
+    RAISE EXCEPTION '303: analytics.v_employee_shifts is not the definition of migration 295';
   END IF;
 END $$;
 
@@ -55,7 +55,7 @@ CREATE TABLE reference.ref_shift_dst_exempt (
 COMMENT ON TABLE reference.ref_shift_dst_exempt IS
   'People in a US-hours role whose roster shift time (PHT) is right as written, also on US standard '
   'time. Read by analytics.v_employee_shifts.follows_us_dst (My Timers shift-end reminder). Review at '
-  'each US clock change. Migration 302.';
+  'each US clock change. Migration 303.';
 ALTER TABLE reference.ref_shift_dst_exempt ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON reference.ref_shift_dst_exempt FROM PUBLIC, anon, authenticated;
 GRANT ALL ON reference.ref_shift_dst_exempt TO service_role;
@@ -71,7 +71,7 @@ INSERT INTO agent.schema_metadata (schema_name, table_name, description, busines
 VALUES ('reference', 'ref_shift_dst_exempt',
   'People in a US-hours role whose roster shift time in PHT does not move with US daylight time.',
   'US-hours roles keep their Eastern hours, so their PHT shift is one hour later on US standard time. The people listed here do not follow that: their roster time is right as written.',
-  'One row per exempt member. Read by analytics.v_employee_shifts.follows_us_dst for the My Timers shift-end reminder. Review at each US clock change. Added by migration 302.',
+  'One row per exempt member. Read by analytics.v_employee_shifts.follows_us_dst for the My Timers shift-end reminder. Review at each US clock change. Added by migration 303.',
   ARRAY['reference.ref_employees', 'analytics.v_employee_shifts']);
 
 CREATE OR REPLACE VIEW analytics.v_employee_shifts AS
@@ -89,6 +89,6 @@ FROM reference.ref_employees e;
 COMMENT ON COLUMN analytics.v_employee_shifts.follows_us_dst IS
   'True: the roster PHT times were set under US daylight time and the person keeps Eastern hours, so '
   'on US standard time the shift is one hour later in PHT. Roles of migration 296, minus '
-  'reference.ref_shift_dst_exempt. Migration 302.';
+  'reference.ref_shift_dst_exempt. Migration 303.';
 
 COMMIT;

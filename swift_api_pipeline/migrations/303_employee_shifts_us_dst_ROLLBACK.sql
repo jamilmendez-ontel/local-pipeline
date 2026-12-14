@@ -1,4 +1,4 @@
--- Rollback of 302. Roll back the ontel-my-timers migration shift_end_us_daylight_time first:
+-- Rollback of 303. Roll back the ontel-my-timers migration shift_end_us_daylight_time first:
 -- its functions read follows_us_dst. A column cannot be dropped with CREATE OR REPLACE VIEW.
 BEGIN;
 DROP VIEW analytics.v_employee_shifts;

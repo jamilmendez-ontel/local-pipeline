@@ -515,7 +515,7 @@ Swift and dispatch `daily-reports-rolling.yml`; rows outside the 30-day window n
 `asset_name` refresh cannot undo it. `mv_hr_report_review` picks it up on its next cron 9 build
 (within 5 min). First row: 200202 Rie Dilla -> Rie Pariscal. Rollback `301_..._ROLLBACK.sql`.
 
-Roster shift times and US daylight time (302): `ref_employees.shift_time_*_pht` were set under US
+Roster shift times and US daylight time (303): `ref_employees.shift_time_*_pht` were set under US
 daylight time; US-hours roles keep their Eastern hours, so on US standard time their shift is one
 hour later in PHT. `analytics.v_employee_shifts.follows_us_dst` says who (the roles of 296, minus
 `reference.ref_shift_dst_exempt`); My Timers' shift-end reminder reads it. Review the exempt rows at
