@@ -75,18 +75,19 @@ DEFAULT_REPO = "jamilmendez-ontel/local-pipeline"
 THRESHOLD_MIN = 30
 REMIND_HOURS = 6
 ANY_DISPATCH = "any_dispatch"
+ONPOINT_REPORTS = "Pipeline: OnPoint Daily Reports"
 # check name -> workflow file. None = every workflow in the repo.
 CHECKS = {
     ANY_DISPATCH: None,
     "Pipeline: Daily Reports (Rolling)": "daily-reports-rolling.yml",
     "Pipeline: User Priorities": "pipeline-priorities.yml",
-    "Pipeline: OnPoint Daily Reports": "onpoint-daily-reports.yml",
+    ONPOINT_REPORTS: "onpoint-daily-reports.yml",
 }
-# Per-check thresholds (minutes) for checks whose normal cadence is slower than
-# the 5-min heartbeats. Used only at the default --threshold-min; any other
-# value applies to every check (threshold_min=0 exercises the email path).
+# Per-check floors (minutes) for checks whose normal cadence is slower than the
+# 5-min heartbeats: a lower --threshold-min never drops them below their normal
+# gaps. Exception: threshold_min=0 applies to every check (exercises the email path).
 CHECK_THRESHOLDS = {
-    "Pipeline: OnPoint Daily Reports": 45,
+    ONPOINT_REPORTS: 45,
 }
 ET = ZoneInfo("America/New_York")
 
@@ -104,9 +105,9 @@ def parse_ts(value):
 
 def threshold_for(name, threshold_min=THRESHOLD_MIN):
     """Effective threshold for one check (see CHECK_THRESHOLDS)."""
-    if threshold_min == THRESHOLD_MIN:
-        return CHECK_THRESHOLDS.get(name, threshold_min)
-    return threshold_min
+    if threshold_min == 0:
+        return 0
+    return max(CHECK_THRESHOLDS.get(name, 0), threshold_min)
 
 
 def evaluate(newest, now, threshold_min=THRESHOLD_MIN):
@@ -197,12 +198,16 @@ def build_email(action, ages, newest, breaches, now, threshold_min=THRESHOLD_MIN
             "ontel account daily_reports_trigger; User Priorities = nanoninth "
             "account pipeline_trigger. Also check the Apps Script trigger list "
             "and executions.",
-            "If ONLY OnPoint Daily Reports is breached: the Rolling trigger still "
-            "runs, so look at its onpoint-daily-reports branch in the Apps Script "
-            "executions log (the try/catch logs the dispatch error) and the "
-            "ONPOINT_LAST_DISPATCH_MS Script Property. DRMC's OnPoint reports "
-            "are stale until it dispatches again; a manual catch-up is "
-            "gh workflow run onpoint-daily-reports.yml -R jamilmendez-ontel/local-pipeline.",
+        ]
+        if ONPOINT_REPORTS in breaches:
+            lines.append(
+                "If ONLY OnPoint Daily Reports is breached: the Rolling trigger still "
+                "runs, so look at its onpoint-daily-reports branch in the Apps Script "
+                "executions log (the try/catch logs the dispatch error) and the "
+                "ONPOINT_LAST_DISPATCH_MS Script Property. DRMC's OnPoint reports "
+                "are stale until it dispatches again; a manual catch-up is "
+                "gh workflow run onpoint-daily-reports.yml -R jamilmendez-ontel/local-pipeline.")
+        lines += [
             "Rotation map: every GITHUB_TOKEN Script Property (six ontel projects "
             "+ nanoninth pipeline_trigger) and the GHA secrets "
             "DATE_VALIDATOR_DISPATCH_PAT (local-pipeline) and COP_DISPATCH_PAT "

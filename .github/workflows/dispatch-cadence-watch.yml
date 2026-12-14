@@ -28,7 +28,7 @@ on:
         required: false
         default: "false"
       threshold_min:
-        description: "Staleness threshold in minutes (0 = exercise the email path; the next run then sends the recovery email)"
+        description: "Staleness threshold in minutes (OnPoint Daily Reports never goes below 45; 0 = every check breaches, exercises the email path; the next run then sends the recovery email)"
         required: false
         default: "30"
 

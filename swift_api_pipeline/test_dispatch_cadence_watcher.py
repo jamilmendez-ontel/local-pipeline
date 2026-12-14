@@ -95,7 +95,25 @@ def test_opr_missing_runs_is_a_breach():
     assert evaluate(with_opr(None), NOW)[1] == [OPR]
 
 
-def test_non_default_threshold_applies_to_every_check():
+def test_opr_keeps_its_floor_at_a_lower_manual_threshold():
+    # threshold_min=10 tightens the heartbeats, not OnPoint's normal 15-35 min gaps.
+    assert evaluate(with_opr(35), NOW, threshold_min=10)[1] == []
+    assert evaluate(with_opr(46), NOW, threshold_min=10)[1] == [OPR]
+    # A higher manual threshold still raises it.
+    assert evaluate(with_opr(50), NOW, threshold_min=60)[1] == []
+    assert evaluate(with_opr(61), NOW, threshold_min=60)[1] == [OPR]
+
+
+def test_opr_runbook_only_when_opr_is_breached():
+    nw = with_opr(2, base=(2, 31, 2))
+    ages, breaches = evaluate(nw, NOW)
+    assert breaches == [DR]
+    body = build_email("alert", ages, nw, breaches, NOW)[1]
+    assert "ONPOINT_LAST_DISPATCH_MS" not in body
+    assert "Rotation map" in body
+
+
+def test_zero_threshold_applies_to_every_check():
     # threshold_min=0 is the workflow's "exercise the email path" input.
     assert evaluate(with_opr(1), NOW, threshold_min=0)[1] == sorted([ANY_DISPATCH, DR, UP, OPR])
     # Heartbeats keep their 30 min at the default.
