@@ -14,13 +14,13 @@
 | **Lighter on the database** | Sep to Dec | Changed-only writes, refreshes skipped when nothing changed, better indexes |
 | **My Timers as the source** | Oct to Nov | Clean timers from My Timers; old timer emails, forms and v1 extract retired |
 | **OnPoint** | Nov to Dec | Daily reports from OnPoint into DRMC; cadence watcher |
+| **Sales file checks** | Dec 14 | Both QuickBooks sales exports load; a missing, unreadable or empty file turns the run email red (#147) |
 | **Daylight saving** | Nov to Dec | US-hours roles keep Eastern time in tardy and schedule views |
 
 ## 2. In flight
 | Item | State on 2026-12-14 | Next step |
 |---|---|---|
-| Sales: accept the by-date export, warn on a missing file (#147) | Open | One approval |
-| Gmail loads: retry a load that failed partway (#148) | Open, on top of #147 | Merge after #147 |
+| Gmail loads: retry a load that failed partway (#148) | Open | One approval |
 | Asset tasks: keep a project that did not load, repair the drop alarm (#151) | Open | One approval |
 | Row level security on the remaining tables (#149, migration 304) | Applied; file in the PR | One approval |
 | Shift rule for US daylight saving (#146, migration 303) | Applied; approved | Merge |

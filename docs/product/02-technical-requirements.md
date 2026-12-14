@@ -114,7 +114,7 @@ Merging to `main` is the deploy. Apps Script files are pasted whole into their p
 | Symptom | First checks |
 |---|---|
 | A run email is red | The error in the email, then the workflow log. PARTIAL FAILURE means part of the data loaded |
-| Sales or AR aging shows 0 new rows | The attachment names in that day's Daily Revenue Report email |
+| Sales or AR aging shows 0 new rows, or a red email about the file | The attachment names in that day's Daily Revenue Report email. Sales needs the Product/Service export; the by-date one also loads |
 | Several feeds stop together | The Apps Script GitHub token (it expires), then the dispatch cadence alert |
 | One TS project's tasks are missing | `error_message` of the last `asset_tasks_extract` run; recover with `main.py --pipeline asset_tasks --project TSnn` |
 | A report has old numbers | `loaded_at` in the source table, then the pg_cron job for its materialized view |
