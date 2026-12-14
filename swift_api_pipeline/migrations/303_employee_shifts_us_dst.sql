@@ -3,8 +3,11 @@
 -- My Timers shift-end reminder goes out an hour early on US standard time (My Timers feedback
 -- ticket 1, 2026-11-27): the roster view says who follows the US clock.
 --
--- STATUS: NOT APPLIED. Apply BEFORE the ontel-my-timers migration shift_end_us_daylight_time.
---   On its own it changes nothing anyone sees: a new table and one new column at the end.
+-- STATUS: APPLIED 2026-12-14 ~03:25 AM ET through MCP apply_migration (one transaction, without the
+--   BEGIN/COMMIT), BEFORE the ontel-my-timers migration shift_end_us_daylight_time (PR #132).
+--   VERIFIED: 65 My Timers members follow the US clock (roster ends 4 AM to 8 AM PHT), 5 exempt rows,
+--   96 active rows; RLS on; my_timers_owner SELECT true; anon / authenticated false; new view md5
+--   3ed4cf32b17ce1dbba2de34fa9f9461d; the reminder job (cron 54) keeps succeeding.
 --
 -- WHY
 --   * reference.ref_employees.shift_time_in_pht / _out_pht hold one PHT clock per person, set under
