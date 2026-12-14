@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+from html import escape
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Dict, List, Optional, Sequence
@@ -356,12 +357,12 @@ def _build_html_email(
         for k, v in r.details.items():
             val = f"{v:,}" if isinstance(v, int) else str(v)
             detail_parts.append(f"{k}: {val}")
-        details_str = ", ".join(detail_parts) if detail_parts else "-"
-        error_str = r.error_message or "-"
+        details_str = escape(", ".join(detail_parts)) if detail_parts else "-"
+        error_str = escape(r.error_message or "-")  # may quote sender-chosen file names
         status_color = "#2e7d32" if r.status == "SUCCESS" else "#c62828"
         rows_html += f"""
         <tr>
-            <td style="padding:8px;border:1px solid #ddd;">{r.pipeline_name}</td>
+            <td style="padding:8px;border:1px solid #ddd;">{escape(r.pipeline_name)}</td>
             <td style="padding:8px;border:1px solid #ddd;color:{status_color};font-weight:bold;">{r.status}</td>
             <td style="padding:8px;border:1px solid #ddd;">{_format_duration(r.duration_seconds)}</td>
             <td style="padding:8px;border:1px solid #ddd;">{details_str}</td>
