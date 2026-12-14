@@ -1,5 +1,7 @@
 # Local Pipeline — Swift API → Supabase ETL
 
+> **Product documentation:** [`docs/product/`](docs/product/README.md): purpose, architecture, workflows, schema, roadmap. Update it in the same PR as the code.
+
 ETL pipeline that extracts data from the Swift Projects API, Gmail, and
 Google Calendar/Sheets, transforms it into clean staging tables, and
 maintains analytics views in Supabase (PostgreSQL).
