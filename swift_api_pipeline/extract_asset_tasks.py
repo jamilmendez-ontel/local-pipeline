@@ -176,6 +176,10 @@ class AssetTaskExtractor(BaseExtractor):
                 f"PARTITION OF {SCHEMA_RAW}.raw_asset_tasks "
                 f"FOR VALUES IN ('{did}')"
             )
+            # Partitions do not inherit row level security from the parent.
+            self.db.execute(
+                f"ALTER TABLE {SCHEMA_RAW}.{partition_name} ENABLE ROW LEVEL SECURITY"
+            )
             self.db.execute(
                 f"CREATE INDEX IF NOT EXISTS idx_{partition_name}_loaded_at "
                 f"ON {SCHEMA_RAW}.{partition_name} (loaded_at DESC)"
