@@ -29,7 +29,8 @@ from config import (
 )
 from gmail_client import authenticate, search_messages, get_message_details, download_attachment
 from gmail_load_guard import (
-    clear_unfinished_rows, loaded_email_timestamps, mark_refused, newer_email_loaded
+    clear_unfinished_rows, loaded_email_timestamps, mark_final, newer_email_loaded,
+    record_load_failure
 )
 from parse_aging import AgingLayoutError, parse_aging_excel
 from transform import SnapshotRefused
@@ -46,7 +47,7 @@ def get_existing_received_timestamps(db) -> set:
     """Get all email received timestamps already loaded into raw_ar_aging.
     Uses full timestamp (not just date) so multiple emails on the same day are each loaded.
     """
-    return loaded_email_timestamps(db, "raw_ar_aging")
+    return loaded_email_timestamps(db, "raw_ar_aging", "ar_aging_extract")
 
 
 def get_rejected_received_timestamps(db) -> set:
@@ -220,7 +221,9 @@ def run_aging_pipeline(max_emails: int = 100, reprocess: bool = False):
                 # Anything else (corrupt download, missing library) may be transient:
                 # not recorded, so the email is retried next run. Still turns the run red.
                 logger.error(f"  Parse error ({filename}), will retry next run: {e}")
-                problems.append(f"{received_ts_str} UTC {filename}: unexpected parse error, will retry: {e}")
+                failure = f"{received_ts_str} UTC {filename}: unexpected parse error, will retry: {e}"
+                load_failures.append(failure)
+                problems.append(failure)
                 total_errors += 1
                 continue
 
@@ -266,10 +269,11 @@ def run_aging_pipeline(max_emails: int = 100, reprocess: bool = False):
                 logger.error(f"  Load/transform error: {e}")
                 complete_pipeline_run(db, run_id, "failed", error=str(e))
                 if isinstance(e, SnapshotRefused):
-                    mark_refused(db, run_id)
+                    mark_final(db, run_id, "refused")
                     problems.append(f"{received_ts_str} UTC {filename}: {e}")
                 else:
-                    failure = f"{received_ts_str} UTC {filename}: load/transform error, will retry: {e}"
+                    next_step = record_load_failure(db, run_id, "ar_aging_extract", received_date)
+                    failure = f"{received_ts_str} UTC {filename}: load/transform error, {next_step}: {e}"
                     load_failures.append(failure)
                     problems.append(failure)
                 total_errors += 1

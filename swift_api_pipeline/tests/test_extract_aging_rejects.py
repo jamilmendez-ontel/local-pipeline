@@ -31,6 +31,8 @@ class FakeDB:
     def fetch(self, sql, *args):
         if "raw_ar_aging" in sql:
             return []
+        if "gave_up" in sql:
+            return []
         if "pipeline_runs" in sql:
             return [{"ts": t} for t in self.rejected]
         raise AssertionError(sql)

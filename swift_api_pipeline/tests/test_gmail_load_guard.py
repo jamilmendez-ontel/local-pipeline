@@ -30,7 +30,15 @@ class FakeDB:
         run = self.runs.get(run_id)
         return bool(run) and run["status"] in ("failed", "running") and "failure" not in run["metadata"]
 
+    def fetchval(self, sql, *args):
+        assert "count(*)" in sql
+        return sum(1 for r in self.runs.values() if r["status"] == "failed"
+                   and r["metadata"].get("email_received_date") == args[1].isoformat())
+
     def fetch(self, sql, *args):
+        if "gave_up" in sql:
+            return [{"email_received_date": datetime.fromisoformat(r["metadata"]["email_received_date"])}
+                    for r in self.runs.values() if r["metadata"].get("failure") == "gave_up"]
         if "raw_" in sql:
             return [{"email_received_date": ts} for run_id, ts in self.raw if not self.unfinished(run_id)]
         return []
@@ -88,6 +96,21 @@ def test_failed_load_is_retried_without_doubling_raw_rows(pipe):
     assert len(db.raw) == 2
 
     assert run()["processed"] == []  # finished: not loaded a third time
+
+
+@pytest.mark.parametrize("raw_saved", [True, False])
+def test_load_that_always_fails_is_given_up(pipe, raw_saved):
+    run, db, set_transform = pipe
+    set_transform(ValueError("bad value"))
+    if not raw_saved:
+        def refuse(sql, rows):
+            raise ValueError("bad value")
+        db.executemany = refuse
+    alerts = [run()["problems"] for _ in range(guard.MAX_LOAD_ATTEMPTS + 2)]
+    assert all(len(a) == 1 for a in alerts[:guard.MAX_LOAD_ATTEMPTS])
+    assert "will retry" in alerts[0][0]
+    assert "gave up" in alerts[guard.MAX_LOAD_ATTEMPTS - 1][0]
+    assert alerts[guard.MAX_LOAD_ATTEMPTS:] == [[], []]
 
 
 def test_run_that_died_while_running_is_loaded_again(pipe):
@@ -156,6 +179,15 @@ def test_second_attempt_clears_the_failure_but_keeps_other_problems(monkeypatch)
         {"processed": ["d"], "problems": [], "load_failures": []})
     assert guard.run_with_load_retry(run)["problems"] == ["no file"]
     assert waits == [guard.RETRY_WAIT_SECONDS]
+
+
+def test_crash_in_the_second_attempt_keeps_the_first_alerts(monkeypatch):
+    monkeypatch.setattr(guard.time, "sleep", lambda s: None)
+    first = {"processed": [], "problems": ["no file", "load x"], "load_failures": ["load x"]}
+    passes = [lambda: first, lambda: 1 / 0]
+    result = guard.run_with_load_retry(lambda: passes.pop(0)())
+    assert result["problems"][:2] == ["no file", "load x"]
+    assert "retry crashed" in result["problems"][2]
 
 
 def test_clean_run_does_not_wait(monkeypatch):

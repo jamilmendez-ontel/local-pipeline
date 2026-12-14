@@ -42,6 +42,8 @@ class FakeDB:
     def fetch(self, sql, *args):
         if "raw_sales_detail" in sql:
             return [{"email_received_date": d} for d in self.loaded]
+        if "gave_up" in sql:
+            return []
         if "pipeline_runs" in sql:
             return [{"ts": _ts(d)} for d in self.reported]
         raise AssertionError(sql)

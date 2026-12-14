@@ -33,7 +33,7 @@ from config import (
 )
 from gmail_client import authenticate, search_messages, get_message_details, download_attachment
 from gmail_load_guard import (
-    clear_unfinished_rows, loaded_email_timestamps, newer_email_loaded
+    clear_unfinished_rows, loaded_email_timestamps, newer_email_loaded, record_load_failure
 )
 from parse_sales import parse_sales_excel
 
@@ -62,7 +62,7 @@ def get_existing_received_timestamps(db) -> set:
     """Get all email received timestamps already loaded into raw_sales_detail.
     Uses full timestamp (not just date) so multiple emails on the same day are each loaded.
     """
-    return loaded_email_timestamps(db, "raw_sales_detail")
+    return loaded_email_timestamps(db, "raw_sales_detail", "sales_detail_extract")
 
 
 def get_reported_timestamps(db) -> set:
@@ -312,7 +312,8 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
             except Exception as e:
                 logger.error(f"  Load/transform error: {e}")
                 complete_pipeline_run(db, run_id, "failed", error=str(e))
-                failure = f"{received_ts_str} UTC {filename}: load/transform error, will retry: {e}"
+                next_step = record_load_failure(db, run_id, "sales_detail_extract", received_date)
+                failure = f"{received_ts_str} UTC {filename}: load/transform error, {next_step}: {e}"
                 load_failures.append(failure)
                 problems.append(failure)
                 total_errors += 1

@@ -2,8 +2,8 @@
 
 Raw rows are saved before the staging transform, so raw rows alone do not prove an email
 was loaded. An email whose run failed or never finished is loaded again, and the leftover
-raw rows of that run are deleted first. A run refused on purpose carries metadata.failure
-and is not retried.
+raw rows of that run are deleted first. A run carrying metadata.failure is final: the file
+was refused on purpose, or its load failed MAX_LOAD_ATTEMPTS times. --reprocess retries it.
 """
 
 import time
@@ -14,6 +14,7 @@ from config import SCHEMA_PIPELINE, SCHEMA_RAW, get_logger, retry_db
 logger = get_logger("gmail_load_guard")
 
 RETRY_WAIT_SECONDS = 120
+MAX_LOAD_ATTEMPTS = 6  # two per run, so three runs
 
 # 'running' = the process died before it could record a result. The workflow's concurrency
 # group allows one Gmail run at a time, so it is never a live neighbour.
@@ -23,13 +24,21 @@ _UNFINISHED_RUN = (
 )
 
 
-def loaded_email_timestamps(db, table: str) -> set:
-    """UTC received timestamps of the emails already loaded into this raw table."""
+def loaded_email_timestamps(db, table: str, pipeline_name: str) -> set:
+    """UTC received timestamps of the emails already loaded, or given up on."""
     rows = db.fetch(
         f"SELECT DISTINCT r.email_received_date FROM {SCHEMA_RAW}.{table} r "
         f"WHERE r.email_received_date IS NOT NULL AND NOT {_UNFINISHED_RUN}"
     )
-    return {row["email_received_date"].strftime("%Y-%m-%d %H:%M:%S") for row in rows}
+    # Looked up by run, not by raw rows: the failure may be in saving the raw rows.
+    given_up = db.fetch(
+        f"SELECT DISTINCT (metadata->>'email_received_date')::timestamptz AS email_received_date "
+        f"FROM {SCHEMA_PIPELINE}.pipeline_runs "
+        f"WHERE pipeline_name = $1 AND metadata->>'failure' = 'gave_up'",
+        pipeline_name
+    )
+    return {row["email_received_date"].astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            for row in [*rows, *given_up]}
 
 
 def clear_unfinished_rows(db, table: str, received_date):
@@ -44,15 +53,33 @@ def clear_unfinished_rows(db, table: str, received_date):
     )
 
 
-def mark_refused(db, run_id: str):
-    """Flag a failed run as refused on purpose, so later runs do not retry it."""
+def record_load_failure(db, run_id: str, pipeline_name: str, received_date) -> str:
+    """After a failed run is recorded: give up on the email once it failed too often.
+
+    Returns what happens next, for the alert. Without a limit, one file that can never
+    load would turn every run red until it left the last 100 emails.
+    """
+    attempts = db.fetchval(
+        f"SELECT count(*) FROM {SCHEMA_PIPELINE}.pipeline_runs "
+        f"WHERE pipeline_name = $1 AND status = 'failed' "
+        f"AND (metadata->>'email_received_date')::timestamptz = $2",
+        pipeline_name, received_date
+    )
+    if attempts < MAX_LOAD_ATTEMPTS:
+        return "will retry"
+    mark_final(db, run_id, "gave_up")
+    return f"gave up after {attempts} attempts, use --reprocess once fixed"
+
+
+def mark_final(db, run_id: str, reason: str):
+    """Flag a failed run as final ('refused' or 'gave_up'), so later runs do not retry it."""
     retry_db(
         lambda: db.execute(
             f"UPDATE {SCHEMA_PIPELINE}.pipeline_runs "
             f"SET metadata = COALESCE(metadata, '{{}}'::jsonb) || $1 WHERE run_id = $2",
-            {"failure": "refused"}, run_id
+            {"failure": reason}, run_id
         ),
-        description="mark run refused"
+        description="mark run final"
     )
 
 
@@ -76,7 +103,13 @@ def run_with_load_retry(run):
         return result
     logger.warning(f"Load failed, retrying in {RETRY_WAIT_SECONDS}s")
     time.sleep(RETRY_WAIT_SECONDS)
-    retried = run()
+    try:
+        retried = run()
+    except Exception as e:
+        # The first pass may hold problems already recorded as reported: send them now.
+        logger.error(f"Retry crashed: {type(e).__name__}: {e}")
+        result["problems"].append(f"retry crashed: {type(e).__name__}: {e}")
+        return result
     if retried is None:
         return result
     # Problems already reported once (and recorded) do not come back on the second pass.
