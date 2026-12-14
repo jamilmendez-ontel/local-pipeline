@@ -1,0 +1,18 @@
+name: Product docs current
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  docs-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      # Dependency-free script: the Node on the runner is enough.
+      - run: node scripts/check-product-docs.mjs
