@@ -194,7 +194,8 @@ those projects as the last good run left them; a real drop goes through on the n
 this, the merge deleted them: TS19 and TS20 were missing for about 25 hours on 2026-10-24, and TS20
 again on 10-27 and 11-02. The >10% drop alarm works since the same change: its baseline had been
 saved as a double-encoded string and always read back empty. `stg_assets` is now cleared only after
-its aggregation finishes. `--project TSnn` recovery releases the project again.
+its aggregation finishes. `--project TSnn` recovery releases the project only when
+it really loaded. A project that stays empty keeps alarming until it loads or its rows are removed by hand.
 
 **Write amplification (WAL diet, 2026-09-08).** Per-statement WAL accounting
 showed the two 5-minute pipelines, not the nightly reloads, were the largest

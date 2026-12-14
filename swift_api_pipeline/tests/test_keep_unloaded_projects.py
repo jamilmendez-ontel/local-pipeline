@@ -63,7 +63,73 @@ def test_task_merge_skips_kept_projects_everywhere():
     assert "$2::text[]" in transform.ASSET_TASKS_RAW_DISTINCT_SQL
 
 
-def test_full_run_passes_failed_empty_and_abnormal_projects():
+def test_full_run_saves_the_kept_projects():
     src = inspect.getsource(extract_asset_tasks.run_asset_task_pipeline)
-    assert "kept.update(failed_projects, abnormal_projects)" in src
+    assert "project_counts=saved_counts" in src
     assert "kept_project_dids=[did_by_name[n] for n in kept]" in src
+
+
+def _run(rows, failed, baseline):
+    ok = {n: c for n, c in rows.items() if n not in failed}
+    abnormal = extract_asset_tasks.detect_abnormal_counts(ok, baseline)
+    kept, saved = extract_asset_tasks.plan_kept_projects(rows, failed, abnormal, baseline)
+    return kept, saved, abnormal
+
+
+def test_failed_project_is_kept_and_keeps_its_baseline():
+    kept, saved, _ = _run({"TS19": 100, "TS20": 0}, ["TS20"], {"TS19": 100, "TS20": 50})
+    assert kept == {"TS20"} and saved == {"TS19": 100, "TS20": 50}
+
+
+def test_real_drop_is_held_one_run_then_accepted():
+    kept, saved, abnormal = _run({"TS20": 60}, [], {"TS20": 100})
+    assert kept == {"TS20"} and abnormal == ["TS20"]
+    kept, _, abnormal = _run({"TS20": 60}, [], saved)
+    assert kept == set() and abnormal == []
+
+
+def test_project_that_stays_empty_alarms_every_run():
+    saved = {"TS20": 100}
+    for _ in range(3):
+        kept, saved, abnormal = _run({"TS20": 0}, [], saved)
+        assert kept == {"TS20"} and abnormal == ["TS20"]
+
+
+def test_new_empty_project_does_not_alarm():
+    _, saved, abnormal = _run({"TS21": 0}, [], {})
+    assert abnormal == []
+    assert _run({"TS21": 500}, [], saved)[0] == set()
+
+
+class RecoveryExtractor:
+    """One-project recovery with a fixed Swift answer."""
+    new_rows = 0
+
+    def __init__(self):
+        self.db, self.completed, self.run_id = self, [], None
+        self.sql = []
+
+    def authenticate(self): pass
+    def get_project_dids(self, n): return [{"project_name": "TECH-OPS: TS20", "project_did": "-ts20"}]
+    def ensure_partitions_exist(self, p): pass
+    def extract_and_load_project(self, did, name): return self.new_rows
+    def get_previous_project_counts(self): return {"TECH-OPS: TS20": 1000}, 1000
+    def complete_pipeline_run(self, status, records, error=None): self.completed.append(error)
+    def execute(self, sql, *args): self.sql.append(sql)
+
+    def fetchrow(self, sql, *args):
+        if "COUNT(*)" in sql:
+            return {"cnt": 0}
+        return {"run_id": "00000000-0000-0000-0000-000000000001", "records_extracted": 10}
+
+
+@pytest.mark.parametrize("new_rows, released", [(0, False), (500, False), (990, True)])
+def test_recovery_releases_the_project_only_when_it_loaded(monkeypatch, new_rows, released):
+    ext = RecoveryExtractor()
+    ext.new_rows = new_rows
+    monkeypatch.setattr(extract_asset_tasks, "AssetTaskExtractor", lambda: ext)
+    monkeypatch.setattr(extract_asset_tasks, "retry_db", lambda fn, description=None: fn())
+    outcome = extract_asset_tasks.run_asset_task_pipeline(project_filter="TS20")
+    assert outcome.is_clean() is released
+    assert (ext.completed[-1] is None) is released
+    assert ("project_counts" in ext.sql[-1]) is released

@@ -60,6 +60,27 @@ def detect_abnormal_counts(current_counts, baseline_counts, drop_pct=ABNORMAL_DR
     return sorted(abnormal)
 
 
+def plan_kept_projects(project_rows, failed, abnormal, baseline):
+    """Return (kept names, counts to save as the next baseline).
+
+    kept: projects this run did not load in full (failed, empty, or far below the
+    last run, the same 90% rule that keeps their raw rows). The transform leaves
+    their staging rows alone.
+    A real drop goes through on the next run, when this run's count is the baseline.
+    A failed or empty project keeps its old baseline instead, so the alarm repeats
+    every run until it loads: its stale rows are never kept silently.
+    """
+    empty = {n for n, count in project_rows.items() if count == 0}
+    not_loaded = empty | set(failed)
+    counts = {n: c for n, c in project_rows.items() if n not in not_loaded}
+    for name in not_loaded:
+        if baseline.get(name):
+            counts[name] = baseline[name]
+        elif name not in failed:
+            counts[name] = 0
+    return not_loaded | set(abnormal), counts
+
+
 def _retry_loop(retry_once, failed_projects, max_rounds=MAX_RETRY_ROUNDS,
                 wait_seconds=RETRY_WAIT_SECONDS, sleep=time.sleep):
     """Retry failing projects up to max_rounds times, resting between rounds.
@@ -594,13 +615,34 @@ def run_asset_task_pipeline(
             new_total = existing_rows - old_project_rows + new_rows
 
             extractor.complete_pipeline_run("success", new_total)
-            # The project is complete now, so the transform may replace its rows.
+            # Let the transform replace the project's rows only when it really loaded.
+            name = proj["project_name"]
+            baseline_counts, _ = extractor.get_previous_project_counts()
+            if new_rows == 0 or detect_abnormal_counts({name: new_rows}, baseline_counts):
+                note = (f"Recovery incomplete: {name} returned {new_rows:,} rows "
+                        f"(previous run {baseline_counts.get(name, 0):,}); existing rows kept")
+                logger.warning(note)
+                extractor.complete_pipeline_run("success", new_total, error=note)
+                keep_op = "jsonb_set(m, '{kept_project_dids}', (m->'kept_project_dids') - $1::text || to_jsonb($1::text))"
+                retry_db(
+                    lambda: extractor.db.execute(
+                        f"UPDATE {SCHEMA_PIPELINE}.pipeline_runs p SET metadata = {keep_op} "
+                        f"FROM (SELECT run_id, CASE WHEN jsonb_typeof(metadata->'kept_project_dids') = 'array' "
+                        f"THEN metadata ELSE '{{\"kept_project_dids\": []}}'::jsonb END AS m "
+                        f"FROM {SCHEMA_PIPELINE}.pipeline_runs WHERE run_id = $2) s WHERE p.run_id = s.run_id",
+                        proj["project_did"], str(extractor.run_id)
+                    ),
+                    description=f"keep rows of {name}"
+                )
+                return PipelineOutcome(run_id=str(extractor.run_id), failed_projects=[name], detail=note)
+
             retry_db(
                 lambda: extractor.db.execute(
-                    f"UPDATE {SCHEMA_PIPELINE}.pipeline_runs SET metadata = jsonb_set("
-                    f"metadata, '{{kept_project_dids}}', (metadata->'kept_project_dids') - $1::text) "
+                    f"UPDATE {SCHEMA_PIPELINE}.pipeline_runs SET metadata = jsonb_set(jsonb_set("
+                    f"metadata, '{{kept_project_dids}}', (metadata->'kept_project_dids') - $1::text), "
+                    f"ARRAY['project_counts', $3::text], to_jsonb($4::bigint)) "
                     f"WHERE run_id = $2 AND jsonb_typeof(metadata->'kept_project_dids') = 'array'",
-                    proj["project_did"], str(extractor.run_id)
+                    proj["project_did"], str(extractor.run_id), name, new_rows
                 ),
                 description=f"release kept rows of {proj['project_name']}"
             )
@@ -787,18 +829,14 @@ def run_asset_task_pipeline(
             notes.append("Abnormal row counts vs previous run: " + "; ".join(parts))
         error_detail = " | ".join(notes) if notes else None
 
-        # Projects this run did not load in full: failed, empty, or far below the last
-        # run (the same 90% rule that keeps their raw rows). The transform leaves their
-        # staging rows alone. A real drop goes through on the next run, when this run's
-        # count is the baseline.
         did_by_name = {p["project_name"]: p["project_did"] for p in projects}
-        kept = {n for n, count in project_rows.items() if count == 0}
-        kept.update(failed_projects, abnormal_projects)
+        kept, saved_counts = plan_kept_projects(
+            project_rows, failed_projects, abnormal_projects, baseline_counts)
 
         # Persist counts of successful projects as next run's baseline. Status stays
         # 'success' so downstream transforms still resolve via WHERE status='success'.
         extractor.complete_pipeline_run(
-            "success", total_records, error=error_detail, project_counts=successful_counts,
+            "success", total_records, error=error_detail, project_counts=saved_counts,
             kept_project_dids=[did_by_name[n] for n in kept],
         )
 
