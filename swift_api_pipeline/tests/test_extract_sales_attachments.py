@@ -168,3 +168,14 @@ def test_full_run_turns_red_on_problems(monkeypatch):
     for clean in ({"processed": ["d"], "problems": []}, None):
         monkeypatch.setattr(extract_sales, "run_sales_pipeline", lambda r=clean: r)
         assert main.run_sales_pipeline_full() is True
+
+
+def test_attachment_names_are_escaped_in_the_alert_email():
+    from pipeline_notifier import PipelineResult, _build_html_email
+    now = datetime.now(timezone.utc)
+    bad = '<a href="https://evil.example">x</a>.xlsx'
+    result = PipelineResult("Sales Detail", "PARTIAL FAILURE", now, now, 1.0,
+                            error_message=f"found: {bad}", details={"file": bad})
+    body = _build_html_email([result], "PARTIAL FAILURE", "Sales Detail", now, now, 1.0)
+    assert "<a href" not in body
+    assert body.count("&lt;a href") == 2
