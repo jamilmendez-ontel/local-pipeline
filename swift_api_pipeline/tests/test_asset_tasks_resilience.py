@@ -112,13 +112,19 @@ def test_complete_pipeline_run_merges_project_counts_into_metadata():
     ex.complete_pipeline_run("success", 100, error=None, project_counts={"TS13": 100})
     sql, params = db.executed[-1]
     assert "metadata" in sql and "::jsonb" in sql
-    # the json payload param must contain project_counts
-    assert any('"project_counts"' in p for p in params if isinstance(p, str))
-    assert any('"TS13"' in p for p in params if isinstance(p, str))
     assert "WHERE run_id = $6" in sql
     assert len(params) == 6
-    assert params[4] == json.dumps({"project_counts": {"TS13": 100}})
+    # A dict: the jsonb codec encodes it. A json string was encoded twice, which turned
+    # metadata into an array and silenced the drop alarm.
+    assert params[4] == {"project_counts": {"TS13": 100}, "kept_project_dids": []}
     assert params[5] == "run-current"
+
+
+def test_complete_pipeline_run_records_the_kept_projects():
+    db = _FakeDB()
+    _make_extractor(db).complete_pipeline_run(
+        "success", 100, project_counts={"TS13": 100}, kept_project_dids=["-b", "-a"])
+    assert db.executed[-1][1][4]["kept_project_dids"] == ["-a", "-b"]
 
 
 def test_get_previous_project_counts_parses_metadata():

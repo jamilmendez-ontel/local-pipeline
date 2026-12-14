@@ -187,6 +187,15 @@ asset-tasks only), so the second run is safe. Known property: `--send` upserts
 `daily_notifications` and re-sends if run twice on the same day, so the emails
 run has no retry loop around the send steps.
 
+**A project that did not load in full keeps its rows (2026-12-14).** The asset-task extract
+stores the projects that failed, came back empty or fell more than 10% below the last run in
+`pipeline_runs.metadata.kept_project_dids`. The `stg_asset_tasks` and `stg_assets` transforms leave
+those projects as the last good run left them; a real drop goes through on the next run. Before
+this, the merge deleted them: TS19 and TS20 were missing for about 25 hours on 2026-10-24, and TS20
+again on 10-27 and 11-02. The >10% drop alarm works since the same change: its baseline had been
+saved as a double-encoded string and always read back empty. `stg_assets` is now cleared only after
+its aggregation finishes. `--project TSnn` recovery releases the project again.
+
 **Write amplification (WAL diet, 2026-09-08).** Per-statement WAL accounting
 showed the two 5-minute pipelines, not the nightly reloads, were the largest
 writers: the Daily Reports rolling scrape (~10 GB/day) and the User Priorities

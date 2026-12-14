@@ -594,6 +594,16 @@ def run_asset_task_pipeline(
             new_total = existing_rows - old_project_rows + new_rows
 
             extractor.complete_pipeline_run("success", new_total)
+            # The project is complete now, so the transform may replace its rows.
+            retry_db(
+                lambda: extractor.db.execute(
+                    f"UPDATE {SCHEMA_PIPELINE}.pipeline_runs SET metadata = jsonb_set("
+                    f"metadata, '{{kept_project_dids}}', (metadata->'kept_project_dids') - $1::text) "
+                    f"WHERE run_id = $2 AND jsonb_typeof(metadata->'kept_project_dids') = 'array'",
+                    proj["project_did"], str(extractor.run_id)
+                ),
+                description=f"release kept rows of {proj['project_name']}"
+            )
 
             logger.info(f"\n{'='*60}")
             logger.info(f"Recovery completed successfully")
@@ -777,10 +787,19 @@ def run_asset_task_pipeline(
             notes.append("Abnormal row counts vs previous run: " + "; ".join(parts))
         error_detail = " | ".join(notes) if notes else None
 
+        # Projects this run did not load in full: failed, empty, or far below the last
+        # run (the same 90% rule that keeps their raw rows). The transform leaves their
+        # staging rows alone. A real drop goes through on the next run, when this run's
+        # count is the baseline.
+        did_by_name = {p["project_name"]: p["project_did"] for p in projects}
+        kept = {n for n, count in project_rows.items() if count == 0}
+        kept.update(failed_projects, abnormal_projects)
+
         # Persist counts of successful projects as next run's baseline. Status stays
         # 'success' so downstream transforms still resolve via WHERE status='success'.
         extractor.complete_pipeline_run(
-            "success", total_records, error=error_detail, project_counts=successful_counts
+            "success", total_records, error=error_detail, project_counts=successful_counts,
+            kept_project_dids=[did_by_name[n] for n in kept],
         )
 
         if error_detail:
