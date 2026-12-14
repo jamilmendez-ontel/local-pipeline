@@ -152,11 +152,28 @@ def test_unreadable_sales_file_is_reported(run, monkeypatch):
     old = _recent() - timedelta(days=extract_sales.ALERT_MAX_AGE_DAYS + 1)
     assert run(FakeDB(), old, [PRODUCT])["problems"] == []
 
+    received = _recent()
+    db = FakeDB()
+    run(db, received, [PRODUCT])
+    assert db.run_inserts()[0][4]["skip_reason"] == "parse_error"
+    assert run(FakeDB(reported=[received]), received, [PRODUCT])["problems"] == []
+
+
+def test_file_with_no_rows_is_a_problem_not_a_success(run, monkeypatch):
+    monkeypatch.setattr(extract_sales, "parse_sales_excel", lambda path: ("2026-12-11", []))
+    received = _recent()
+    db = FakeDB()
+    result = run(db, received, [BY_DATE])
+    assert result["processed"] == [] and len(result["problems"]) == 1
+    (insert,) = db.run_inserts()
+    assert insert[4]["skip_reason"] == "no_rows"
+    assert run(FakeDB(reported=[received]), received, [BY_DATE])["problems"] == []
+
 
 def test_failure_to_record_does_not_stop_the_run(run, monkeypatch):
     def fail(*a, **k):
         raise RuntimeError("db down")
-    monkeypatch.setattr(extract_sales, "record_missing_attachment", fail)
+    monkeypatch.setattr(extract_sales, "record_unusable_email", fail)
     assert len(run(FakeDB(), _recent(), [AGING])["problems"]) == 1
 
 
