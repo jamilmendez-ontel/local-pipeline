@@ -41,9 +41,9 @@ GMAIL_QUERY = 'subject:"Daily Revenue Report" has:attachment'
 # columns we load; only `balance` differs (running per product vs. over the whole day).
 ATTACHMENT_PATTERNS = ("Sales+by++ProductService", "Sales+by+Date")
 
-# Every run re-reads the last 100 emails, so only recent ones may raise the
-# missing-attachment alert (older emails without a sales file are known history).
-MISSING_ALERT_MAX_AGE_DAYS = 3
+# Every run re-reads the last 100 emails, so only recent ones may raise the missing-file
+# or unreadable-file alert; otherwise one bad email would turn every run red for months.
+ALERT_MAX_AGE_DAYS = 3
 
 # Monthly summary files have just "Month YYYY" (no day number) — skip these
 # Daily files have "Month DD, YYYY" or "M.DD.YYYY" etc.
@@ -159,7 +159,7 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
         logger.info(f"Found {len(existing_timestamps)} existing received timestamps in raw_sales_detail")
 
     reported_missing = get_reported_missing_timestamps(db)
-    alert_cutoff = datetime.now(timezone.utc) - timedelta(days=MISSING_ALERT_MAX_AGE_DAYS)
+    alert_cutoff = datetime.now(timezone.utc) - timedelta(days=ALERT_MAX_AGE_DAYS)
 
     # Gmail authentication
     logger.info("Authenticating with Gmail...")
@@ -241,7 +241,8 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
                 as_of_date, rows = parse_sales_excel(filepath)
             except Exception as e:
                 logger.error(f"  Parse error: {e}")
-                problems.append(f"{received_ts_str} UTC {filename}: parse error, will retry: {e}")
+                if received_date >= alert_cutoff:
+                    problems.append(f"{received_ts_str} UTC {filename}: parse error, will retry: {e}")
                 total_errors += 1
                 continue
 

@@ -136,7 +136,7 @@ def test_missing_sales_file_is_reported_only_once(run):
 
 def test_old_email_without_sales_file_stays_quiet(run):
     db = FakeDB()
-    old = _recent() - timedelta(days=extract_sales.MISSING_ALERT_MAX_AGE_DAYS + 1)
+    old = _recent() - timedelta(days=extract_sales.ALERT_MAX_AGE_DAYS + 1)
     assert run(db, old, [AGING])["problems"] == []
     assert db.executed == []
 
@@ -148,6 +148,9 @@ def test_unreadable_sales_file_is_reported(run, monkeypatch):
     result = run(FakeDB(), _recent(), [PRODUCT])
     assert len(result["problems"]) == 1
     assert "no date" in result["problems"][0]
+
+    old = _recent() - timedelta(days=extract_sales.ALERT_MAX_AGE_DAYS + 1)
+    assert run(FakeDB(), old, [PRODUCT])["problems"] == []
 
 
 def test_failure_to_record_does_not_stop_the_run(run, monkeypatch):
