@@ -387,6 +387,13 @@ def run_sales_pipeline_full():
     # Extract processes all unloaded emails and transforms inline per-file
     result = run_sales_pipeline()
 
+    # No usable sales file means no sales for that day: report it red, not SUCCESS.
+    problems = (result or {}).get("problems") or []
+    if problems:
+        return PipelineOutcome(
+            failed_projects=["Sales Detail attachment"],
+            detail="No sales loaded for these emails: " + " | ".join(problems),
+        )
     return True
 
 

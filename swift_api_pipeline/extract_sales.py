@@ -9,6 +9,9 @@ Each day's file is a snapshot identified by `as_of_date`.
 Dedup check: skips emails whose received date already exists in raw_sales_detail
 (received date, not as_of_date, because the same as_of_date can appear on consecutive days).
 
+Accepts the "Sales by Product/Service Detail" export, or "Sales by Date Detail" when that
+is the only one attached. An email with neither is reported once (red run email).
+
 Usage:
     python extract_sales.py                    # Process all unloaded emails
     python extract_sales.py --max-emails 5     # Limit to 5 most recent
@@ -21,7 +24,7 @@ import json
 import uuid
 import tempfile
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from config import (
     SCHEMA_RAW, SCHEMA_STAGING, SCHEMA_PIPELINE,
@@ -34,7 +37,13 @@ logger = get_logger("sales_detail")
 
 LOAD_BATCH_SIZE = 1000
 GMAIL_QUERY = 'subject:"Daily Revenue Report" has:attachment'
-ATTACHMENT_PATTERN = "Sales+by++ProductService"
+# In order of preference. Both QuickBooks exports hold the same invoice lines and the
+# columns we load; only `balance` differs (running per product vs. over the whole day).
+ATTACHMENT_PATTERNS = ("Sales+by++ProductService", "Sales+by+Date")
+
+# Every run re-reads the last 100 emails, so only recent ones may raise the
+# missing-attachment alert (older emails without a sales file are known history).
+MISSING_ALERT_MAX_AGE_DAYS = 3
 
 # Monthly summary files have just "Month YYYY" (no day number) — skip these
 # Daily files have "Month DD, YYYY" or "M.DD.YYYY" etc.
@@ -53,6 +62,27 @@ def get_existing_received_timestamps(db) -> set:
         f'WHERE email_received_date IS NOT NULL'
     )
     return {row["email_received_date"].strftime("%Y-%m-%d %H:%M:%S") for row in rows}
+
+
+def get_reported_missing_timestamps(db) -> set:
+    """Email timestamps already reported as having no sales attachment (alert once)."""
+    rows = db.fetch(
+        f"SELECT DISTINCT to_char((metadata->>'email_received_date')::timestamptz AT TIME ZONE 'UTC', "
+        f"'YYYY-MM-DD HH24:MI:SS') AS ts "
+        f"FROM {SCHEMA_PIPELINE}.pipeline_runs "
+        f"WHERE pipeline_name = 'sales_detail_extract' "
+        f"AND metadata->>'skip_reason' = 'no_sales_attachment'"
+    )
+    return {row["ts"] for row in rows}
+
+
+def download_sales_attachment(service, msg_id: str, output_dir: str):
+    """Download the preferred sales attachment, or None if the email has neither export."""
+    for pattern in ATTACHMENT_PATTERNS:
+        filepath = download_attachment(service, msg_id, pattern, output_dir)
+        if filepath:
+            return filepath
+    return None
 
 
 def start_pipeline_run(db, run_id: str, metadata: dict = None):
@@ -78,6 +108,17 @@ def complete_pipeline_run(db, run_id: str, status: str, records: int = None, err
         ),
         description="update pipeline_runs"
     )
+
+
+def record_missing_attachment(db, received_date, filenames: list):
+    """Record an email without a sales attachment so it is reported only once."""
+    run_id = str(uuid.uuid4())
+    start_pipeline_run(db, run_id, metadata={
+        "email_received_date": received_date.isoformat(),
+        "skip_reason": "no_sales_attachment",
+        "attachments": filenames,
+    })
+    complete_pipeline_run(db, run_id, "skipped", records=0)
 
 
 def load_raw_batch(db, rows: list):
@@ -117,6 +158,9 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
     if existing_timestamps:
         logger.info(f"Found {len(existing_timestamps)} existing received timestamps in raw_sales_detail")
 
+    reported_missing = get_reported_missing_timestamps(db)
+    alert_cutoff = datetime.now(timezone.utc) - timedelta(days=MISSING_ALERT_MAX_AGE_DAYS)
+
     # Gmail authentication
     logger.info("Authenticating with Gmail...")
     service = authenticate()
@@ -143,21 +187,33 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
     total_skipped = 0
     total_errors = 0
     processed_dates = []
+    problems = []
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         for details in message_details:
             msg_id = details["id"]
             received_date = details["received_date"]
             subject = details["subject"]
+            received_ts_str = received_date.strftime("%Y-%m-%d %H:%M:%S")
 
             logger.info(f"\nProcessing: {subject}")
             logger.info(f"  Received: {received_date:%Y-%m-%d %H:%M:%S UTC}")
 
-            filepath = download_attachment(service, msg_id, ATTACHMENT_PATTERN, tmp_dir)
+            filepath = download_sales_attachment(service, msg_id, tmp_dir)
 
             if not filepath:
-                logger.warning(f"  No '{ATTACHMENT_PATTERN}' attachment found -- skipping")
+                logger.warning("  No sales attachment found -- skipping")
                 total_skipped += 1
+                if received_date >= alert_cutoff and received_ts_str not in reported_missing:
+                    filenames = [p["filename"] for p in details["parts"]]
+                    problems.append(
+                        f"{received_ts_str} UTC: no Sales by Product/Service or Sales by Date file "
+                        f"attached (found: {', '.join(filenames) or 'none'})"
+                    )
+                    try:
+                        record_missing_attachment(db, received_date, filenames)
+                    except Exception as rec_err:
+                        logger.error(f"  Could not record the missing file (will report again): {rec_err}")
                 continue
 
             filename = os.path.basename(filepath)
@@ -185,13 +241,13 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
                 as_of_date, rows = parse_sales_excel(filepath)
             except Exception as e:
                 logger.error(f"  Parse error: {e}")
+                problems.append(f"{received_ts_str} UTC {filename}: parse error, will retry: {e}")
                 total_errors += 1
                 continue
 
             logger.info(f"  As of date: {as_of_date}")
             logger.info(f"  Parsed rows: {len(rows)}")
 
-            received_ts_str = received_date.strftime("%Y-%m-%d %H:%M:%S")
             if received_ts_str in existing_timestamps:
                 logger.info(f"  SKIPPED -- received timestamp {received_ts_str} already loaded (as_of_date={as_of_date})")
                 total_skipped += 1
@@ -234,6 +290,7 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
             except Exception as e:
                 logger.error(f"  Load/transform error: {e}")
                 complete_pipeline_run(db, run_id, "failed", error=str(e))
+                problems.append(f"{received_ts_str} UTC {filename}: load/transform error: {e}")
                 total_errors += 1
 
             try:
@@ -252,7 +309,7 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
         logger.info(f"  Dates: {', '.join(sorted(processed_dates))}")
     logger.info(f"{'='*60}\n")
 
-    return processed_dates if processed_dates else None
+    return {"processed": processed_dates, "problems": problems}
 
 
 if __name__ == "__main__":
