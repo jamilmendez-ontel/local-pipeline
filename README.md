@@ -485,6 +485,10 @@ Gmail/Calendar/Sheets pipelines. In GHA they're injected from secrets
 Supabase MCP `apply_migration` or `psql`. Migrations are
 versioned 000+ at time of writing.
 
+304 turns row level security on for the 17 tables that had it off (deny-all, plus a `tdt_reader_read`
+policy on the three `tdt_reader` uses) and drops leftover `anon` / `authenticated` SELECT grants on 8 of
+them. The asset-task extractor now enables it on each new yearly partition.
+
 OntelDB Disk IO budget work (2026-11 / 2026-12): 291 swaps the two plain indexes on
 `data_raw.raw_asset_tasks_inc` for covering ones (`(asset_did) INCLUDE (task_did,
 last_updated, project_did)` and `(project_did) INCLUDE (task_did, asset_did)`) so the GCP
