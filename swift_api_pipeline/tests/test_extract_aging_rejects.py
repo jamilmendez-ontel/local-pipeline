@@ -68,8 +68,8 @@ def test_bad_layout_is_recorded_and_nothing_loaded(monkeypatch, tmp_path):
     result = extract_aging.run_aging_pipeline()
 
     assert result["processed"] == []
-    assert len(result["parse_failures"]) == 1
-    assert "Past Due" in result["parse_failures"][0]
+    assert len(result["problems"]) == 1
+    assert "Past Due" in result["problems"][0]
     sqls = " ".join(s for s, _ in db.executed)
     assert "raw_ar_aging" not in sqls and "stg_ar_aging" not in sqls
     inserts = [a for s, a in db.executed if s.startswith("INSERT INTO") and "pipeline_runs" in s]
@@ -86,20 +86,20 @@ def test_rejected_email_is_not_retried(monkeypatch, tmp_path):
     downloads = _patch(monkeypatch, tmp_path, db)
     result = extract_aging.run_aging_pipeline()
     assert downloads == []
-    assert result["parse_failures"] == []
+    assert result["problems"] == []
     assert db.executed == []
 
 
 def test_full_run_reports_partial_failure(monkeypatch):
     import extract_aging as ea
     monkeypatch.setattr(ea, "run_aging_pipeline",
-                        lambda: {"processed": [], "parse_failures": ["x.xlsx: missing Past Due"]})
+                        lambda: {"processed": [], "problems": ["x.xlsx: missing Past Due"]})
     out = main.run_aging_pipeline_full()
     assert isinstance(out, PipelineOutcome)
     assert out.email_status() == "PARTIAL FAILURE"
     assert "missing Past Due" in out.detail
 
-    monkeypatch.setattr(ea, "run_aging_pipeline", lambda: {"processed": ["d"], "parse_failures": []})
+    monkeypatch.setattr(ea, "run_aging_pipeline", lambda: {"processed": ["d"], "problems": []})
     assert main.run_aging_pipeline_full() is True
 
 
@@ -114,8 +114,8 @@ def test_unexpected_parse_error_is_not_recorded(monkeypatch, tmp_path):
     monkeypatch.setattr(extract_aging, "parse_aging_excel", boom)
     result = extract_aging.run_aging_pipeline()
     assert db.executed == []  # no pipeline_runs row, so the email is retried
-    assert len(result["parse_failures"]) == 1
-    assert "will retry" in result["parse_failures"][0]
+    assert len(result["problems"]) == 1
+    assert "will retry" in result["problems"][0]
 
 
 def test_recording_failure_does_not_stop_the_run(monkeypatch, tmp_path):
@@ -127,4 +127,4 @@ def test_recording_failure_does_not_stop_the_run(monkeypatch, tmp_path):
 
     monkeypatch.setattr(extract_aging, "record_parse_failure", fail_record)
     result = extract_aging.run_aging_pipeline()
-    assert len(result["parse_failures"]) == 1
+    assert len(result["problems"]) == 1

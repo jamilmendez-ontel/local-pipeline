@@ -357,17 +357,18 @@ def run_analytics_refresh():
 def run_aging_pipeline_full():
     """Run AR aging extraction + transformation (Gmail)"""
     from extract_aging import run_aging_pipeline
+    from gmail_load_guard import run_with_load_retry
 
     logger.info(f"\n{'#'*60}")
     logger.info(f"# AR AGING PIPELINE")
     logger.info(f"{'#'*60}")
 
     # Extract processes all unloaded emails and transforms inline per-file
-    result = run_aging_pipeline()
+    result = run_with_load_retry(run_aging_pipeline)
 
     # A rejected attachment (e.g. QuickBooks layout changed, AgingLayoutError)
     # loads nothing for that day: report it red instead of SUCCESS.
-    failures = (result or {}).get("parse_failures") or []
+    failures = (result or {}).get("problems") or []
     if failures:
         return PipelineOutcome(
             failed_projects=["AR Aging attachment"],
@@ -379,13 +380,14 @@ def run_aging_pipeline_full():
 def run_sales_pipeline_full():
     """Run sales detail extraction + transformation (Gmail)"""
     from extract_sales import run_sales_pipeline
+    from gmail_load_guard import run_with_load_retry
 
     logger.info(f"\n{'#'*60}")
     logger.info(f"# SALES BY PRODUCT/SERVICE PIPELINE")
     logger.info(f"{'#'*60}")
 
     # Extract processes all unloaded emails and transforms inline per-file
-    result = run_sales_pipeline()
+    result = run_with_load_retry(run_sales_pipeline)
 
     # No usable sales file means no sales for that day: report it red, not SUCCESS.
     problems = (result or {}).get("problems") or []
