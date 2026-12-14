@@ -75,7 +75,7 @@ flowchart LR
 |---|---|---|
 | Freshness | Priorities and daily reports within about 5 min | Apps Script triggers; GitHub cron is only a backstop because it often runs late or not at all |
 | Load on the database | Write only rows that changed | Temp table and merge (`PipelineDB.copy_merge`, `daily_reports_merge.py`, `transform.py`) |
-| Idempotency | A second run changes nothing | Upserts on natural keys; Gmail loads keyed on the email's received time |
+| Idempotency | A second run changes nothing | Upserts on natural keys; Gmail loads keyed on the email's received time. A Gmail load that failed partway is loaded again, up to 6 attempts (`gmail_load_guard.py`) |
 | Wipe protection | A short source must not empty a table | Row-count floors in the roster, schedule, OnPoint and raw asset-task loads. Not everywhere, see §11 |
 | Time zones | Business days are Eastern; member-facing times also Philippine | `America/New_York` conversion in SQL; US-hours roles keep Eastern hours across daylight saving |
 | Send safety | Alerts go to the data team; member notices only from the schedule audit | Recipients are set in code |
