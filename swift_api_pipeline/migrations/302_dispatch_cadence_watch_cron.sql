@@ -7,17 +7,21 @@
 --   (2026-11-25 to 2026-12-14, gaps up to ~16 h), so a stopped dispatch could go unnoticed for
 --   most of a day. The GitHub schedule stays as the backstop.
 --
--- INDEPENDENCE: it uses its own GitHub token, not the Apps Script PAT the watcher watches. It sends
---   workflow_dispatch, which the watcher does not count as a repository_dispatch heartbeat.
---   If this token expires, the watcher's own "Watcher trigger (pg_cron)" check reports it on the
---   next GitHub-scheduled run.
+-- SHARED TOKEN (decided 2026-12-14): it uses the same GitHub PAT as the Apps Script dispatch
+--   triggers, the one the watcher watches. If that PAT is revoked or replaced, the pipelines and
+--   this job stop together, and only the GitHub-scheduled runs (1 to 4 a day) are left to alert,
+--   so that alert can be hours late. The job sends workflow_dispatch, which the watcher does not
+--   count as a repository_dispatch heartbeat.
 --
--- THE SECRET (never in git): a fine-grained GitHub token, repository jamilmendez-ontel/local-pipeline
---   only, permission Actions: Read and write. Stored in Vault (Supabase dashboard > Vault) as
---   github_cadence_watch_token. With no such secret the job selects no row and sends nothing.
+-- THE SECRET (never in git): that PAT, stored in Vault (Supabase dashboard > Vault) as
+--   github_cadence_watch_token. It must be allowed to start workflows on local-pipeline (classic:
+--   repo scope; fine-grained: Actions: Read and write). With no such secret the job selects no row
+--   and sends nothing. When the PAT is replaced, update this copy too.
 --
 -- STATUS: APPLIED 2026-12-14 ~03:15 AM ET via Supabase MCP apply_migration, INACTIVE until the
 --   secret is in Vault. Activation evidence goes in the PR.
+--
+-- DO NOT RE-RUN AFTER ACTIVATION: this file sets the job back to inactive.
 --
 -- ACTIVATE (after the secret is in Vault):
 --   select cron.alter_job((select jobid from cron.job where jobname = 'dispatch-cadence-watch'),
@@ -27,7 +31,7 @@
 --
 -- ROLLBACK
 --   select cron.unschedule('dispatch-cadence-watch');
---   then delete the Vault secret and revoke the token in GitHub.
+--   then delete the Vault secret. Do NOT revoke the PAT: the Apps Script triggers use it.
 -- =============================================================================
 
 select cron.alter_job(cron.schedule(

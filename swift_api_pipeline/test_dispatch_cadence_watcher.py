@@ -148,7 +148,8 @@ def test_dead_watcher_trigger_is_reported_with_its_runbook():
     ages, breaches = evaluate(nw, NOW)
     assert breaches == [WATCHER_TRIGGER]
     body = build_email("alert", ages, nw, breaches, NOW)[1]
-    assert "github_cadence_watch_token" in body
+    assert "If Watcher trigger (pg_cron) is breached" in body
+    assert "OntelDB Vault secret github_cadence_watch_token" in body  # rotation map
     assert "ONPOINT_LAST_DISPATCH_MS" not in body
 
 

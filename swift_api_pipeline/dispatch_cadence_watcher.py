@@ -7,7 +7,7 @@ stopped for 22 hours and nothing alerted: pipeline_health_watcher.py checks
 pg_cron, MV freshness and row counts, never whether dispatches still arrive.
 
 What it checks (GitHub REST API, built-in GITHUB_TOKEN with actions: read, so
-the check never depends on the PAT it is watching):
+the check itself never depends on the PAT it is watching):
   1. any_dispatch: the newest repository_dispatch run of ANY workflow here.
   2. One heartbeat per Apps Script project that fires every 5 minutes, so a
      token that dies in only one project is caught too:
@@ -18,8 +18,10 @@ the check never depends on the PAT it is watching):
      own try/catch, so it can fail while the Rolling heartbeat stays green).
   4. Watcher trigger (pg_cron): this workflow's own workflow_dispatch runs, sent
      every 15 minutes by the OntelDB pg_cron job dispatch-cadence-watch (migration
-     302) with its own token. GitHub's 15-min schedule really ran 1 to 4 times a
-     day, so it is only the backstop: its runs are what notice that job stopping.
+     302) with the same PAT as the Apps Script triggers. GitHub's 15-min schedule
+     really ran 1 to 4 times a day, so it is only the backstop: its runs are what
+     notice that job stopping. If the PAT dies, dispatches and this trigger stop
+     together and the alert waits for the next GitHub-scheduled run.
   A check is breached when its newest dispatch run is older than 30 minutes
   (45 for OnPoint Daily Reports and the watcher trigger, see CHECK_THRESHOLDS).
 
@@ -220,14 +222,16 @@ def build_email(action, ages, newest, breaches, now, threshold_min=THRESHOLD_MIN
             lines.append(
                 "If Watcher trigger (pg_cron) is breached: the OntelDB job "
                 "dispatch-cadence-watch is not starting this watcher, so alerts can "
-                "be hours late. Check its token (Vault secret "
-                "github_cadence_watch_token, Actions: Read and write on "
-                "local-pipeline) and the job: net._http_response should show 204.")
+                "be hours late. If the other checks are breached too, suspect the PAT "
+                "they share. If it is the only one, check the Vault copy of the PAT "
+                "(github_cadence_watch_token; it must be allowed to start workflows "
+                "on local-pipeline) and the job: net._http_response should show 204.")
         lines += [
             "Rotation map: every GITHUB_TOKEN Script Property (six ontel projects "
-            "+ nanoninth pipeline_trigger) and the GHA secrets "
+            "+ nanoninth pipeline_trigger), the GHA secrets "
             "DATE_VALIDATOR_DISPATCH_PAT (local-pipeline) and COP_DISPATCH_PAT "
-            "(gmail-scraper). Then re-fire missed nightlies with "
+            "(gmail-scraper), and the OntelDB Vault secret "
+            "github_cadence_watch_token. Then re-fire missed nightlies with "
             "gh workflow run <wf>.yml -R jamilmendez-ontel/local-pipeline.",
             f"Reminder every {REMIND_HOURS} hours while this lasts; one email on recovery.",
         ]
