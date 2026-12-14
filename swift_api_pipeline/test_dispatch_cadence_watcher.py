@@ -4,7 +4,9 @@ from datetime import datetime, timedelta, timezone
 
 from dispatch_cadence_watcher import (
     ANY_DISPATCH,
+    CHECK_EVENTS,
     CHECKS,
+    WATCHER_TRIGGER,
     build_email,
     decide,
     evaluate,
@@ -128,6 +130,26 @@ def test_opr_alert_email_names_its_threshold_and_runbook():
     assert f"{OPR} (45 min)" in body
     assert f"[BREACHED] {OPR}: newest run 68 minutes ago" in body
     assert "ONPOINT_LAST_DISPATCH_MS" in body
+
+
+# --- Watcher trigger (pg_cron, migration 302) ------------------------------
+
+def test_watcher_trigger_counts_workflow_dispatch_runs_only():
+    assert CHECKS[WATCHER_TRIGGER] == "dispatch-cadence-watch.yml"
+    # The pipelines stay on repository_dispatch: the Apps Script PAT is what they watch.
+    assert CHECK_EVENTS == {WATCHER_TRIGGER: "workflow_dispatch"}
+
+
+def test_dead_watcher_trigger_is_reported_with_its_runbook():
+    nw = newest(2, 2, 2)
+    nw[WATCHER_TRIGGER] = NOW - timedelta(minutes=45)
+    assert evaluate(nw, NOW)[1] == []
+    nw[WATCHER_TRIGGER] = NOW - timedelta(minutes=46)
+    ages, breaches = evaluate(nw, NOW)
+    assert breaches == [WATCHER_TRIGGER]
+    body = build_email("alert", ages, nw, breaches, NOW)[1]
+    assert "github_cadence_watch_token" in body
+    assert "ONPOINT_LAST_DISPATCH_MS" not in body
 
 
 # --- decide (no email storm) -----------------------------------------------

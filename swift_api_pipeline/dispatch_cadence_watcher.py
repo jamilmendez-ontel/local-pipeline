@@ -16,8 +16,12 @@ the check never depends on the PAT it is watching):
   3. OnPoint Daily Reports (DRMC feed): dispatched about every 15 minutes by
      the same daily_reports_trigger.gs (ONPOINT_LAST_DISPATCH_MS, inside its
      own try/catch, so it can fail while the Rolling heartbeat stays green).
+  4. Watcher trigger (pg_cron): this workflow's own workflow_dispatch runs, sent
+     every 15 minutes by the OntelDB pg_cron job dispatch-cadence-watch (migration
+     302) with its own token. GitHub's 15-min schedule really ran 1 to 4 times a
+     day, so it is only the backstop: its runs are what notice that job stopping.
   A check is breached when its newest dispatch run is older than 30 minutes
-  (45 for OnPoint Daily Reports, see CHECK_THRESHOLDS).
+  (45 for OnPoint Daily Reports and the watcher trigger, see CHECK_THRESHOLDS).
 
 OnPoint Daily Reports threshold evidence (2026-11-30 to 2026-12-11, 979
 dispatch runs): normal gaps 15-20 min; outliers 68.3 min (2026-12-02 17:03 UTC,
@@ -76,18 +80,23 @@ THRESHOLD_MIN = 30
 REMIND_HOURS = 6
 ANY_DISPATCH = "any_dispatch"
 ONPOINT_REPORTS = "Pipeline: OnPoint Daily Reports"
+WATCHER_TRIGGER = "Watcher trigger (pg_cron)"
 # check name -> workflow file. None = every workflow in the repo.
 CHECKS = {
     ANY_DISPATCH: None,
     "Pipeline: Daily Reports (Rolling)": "daily-reports-rolling.yml",
     "Pipeline: User Priorities": "pipeline-priorities.yml",
     ONPOINT_REPORTS: "onpoint-daily-reports.yml",
+    WATCHER_TRIGGER: "dispatch-cadence-watch.yml",
 }
+# Run event that counts as a heartbeat; repository_dispatch unless listed here.
+CHECK_EVENTS = {WATCHER_TRIGGER: "workflow_dispatch"}
 # Per-check floors (minutes) for checks whose normal cadence is slower than the
 # 5-min heartbeats: a lower --threshold-min never drops them below their normal
 # gaps. Exception: threshold_min=0 applies to every check (exercises the email path).
 CHECK_THRESHOLDS = {
     ONPOINT_REPORTS: 45,
+    WATCHER_TRIGGER: 45,
 }
 ET = ZoneInfo("America/New_York")
 
@@ -207,6 +216,13 @@ def build_email(action, ages, newest, breaches, now, threshold_min=THRESHOLD_MIN
                 "ONPOINT_LAST_DISPATCH_MS Script Property. DRMC's OnPoint reports "
                 "are stale until it dispatches again; a manual catch-up is "
                 "gh workflow run onpoint-daily-reports.yml -R jamilmendez-ontel/local-pipeline.")
+        if WATCHER_TRIGGER in breaches:
+            lines.append(
+                "If Watcher trigger (pg_cron) is breached: the OntelDB job "
+                "dispatch-cadence-watch is not starting this watcher, so alerts can "
+                "be hours late. Check its token (Vault secret "
+                "github_cadence_watch_token, Actions: Read and write on "
+                "local-pipeline) and the job: net._http_response should show 204.")
         lines += [
             "Rotation map: every GITHUB_TOKEN Script Property (six ontel projects "
             "+ nanoninth pipeline_trigger) and the GHA secrets "
@@ -252,12 +268,12 @@ def get_token():
         raise SystemExit("No GITHUB_TOKEN/GH_TOKEN and `gh auth token` failed")
 
 
-def newest_dispatch_run(repo, workflow_file, token):
-    """created_at of the newest repository_dispatch run (None when none)."""
+def newest_dispatch_run(repo, workflow_file, token, event="repository_dispatch"):
+    """created_at of the newest run started by `event` (None when none)."""
     base = f"https://api.github.com/repos/{repo}/actions"
     path = f"/workflows/{workflow_file}/runs" if workflow_file else "/runs"
     req = urllib.request.Request(
-        f"{base}{path}?event=repository_dispatch&per_page=1",
+        f"{base}{path}?event={event}&per_page=1",
         headers={"Authorization": f"Bearer {token}",
                  "Accept": "application/vnd.github+json",
                  "X-GitHub-Api-Version": "2022-11-28"})
@@ -301,7 +317,9 @@ def main():
 
     token = get_token()
     now = datetime.now(timezone.utc)
-    newest = {name: newest_dispatch_run(args.repo, wf, token) for name, wf in CHECKS.items()}
+    newest = {name: newest_dispatch_run(args.repo, wf, token,
+                                        CHECK_EVENTS.get(name, "repository_dispatch"))
+              for name, wf in CHECKS.items()}
     ages, breaches = evaluate(newest, now, args.threshold_min)
     for name in CHECKS:
         logger.info(f"{_label(name)}: newest dispatch run {_fmt_age(ages[name])}")

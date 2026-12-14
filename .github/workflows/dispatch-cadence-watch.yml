@@ -4,8 +4,9 @@ name: "Watch: Dispatch Cadence"
 # On 2026-09-30 the Apps Script dispatch PAT expired and every dispatch-driven
 # pipeline stopped for 22 h with no alert. This watcher lists runs with the
 # built-in GITHUB_TOKEN (actions: read), so it never depends on that PAT, and
-# it runs on GHA cron only (never repository_dispatch, which would die with
-# the thing it watches).
+# it never runs on repository_dispatch, which would die with the thing it
+# watches. Its clock is the OntelDB pg_cron job dispatch-cadence-watch
+# (migration 302, workflow_dispatch with its own token, every 15 min).
 #
 # Checks: newest dispatch run of any workflow + the two 5-min heartbeats
 # (Daily Reports Rolling = ontel Apps Script, User Priorities = nanoninth
@@ -13,7 +14,8 @@ name: "Watch: Dispatch Cadence"
 # (same Rolling trigger, about every 15 min) breached past 45 min. 30 days of history: dispatches run
 # 24/7, worst normal gap 5.6 min overall / 10 min per heartbeat.
 #
-# Every 15 min at off-peak minutes (GHA cron is often late near :00). State
+# The GHA schedule below is only the backstop: GitHub really ran it 1 to 4 times
+# a day (2026-11-25 to 12-14). Those runs report a stopped pg_cron trigger. State
 # (alerting or not) rides in actions/cache so an outage emails once, then a
 # reminder every 6 h, then once on recovery. See
 # swift_api_pipeline/dispatch_cadence_watcher.py.
