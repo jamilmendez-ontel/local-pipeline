@@ -1,5 +1,7 @@
 # Local Pipeline — Swift API → Supabase ETL
 
+> **Product documentation:** [`docs/product/`](docs/product/README.md): purpose, architecture, workflows, schema, roadmap. Update it in the same PR as the code.
+
 ETL pipeline that extracts data from the Swift Projects API, Gmail, and
 Google Calendar/Sheets, transforms it into clean staging tables, and
 maintains analytics views in Supabase (PostgreSQL).
@@ -355,7 +357,8 @@ person-day, so before those run out (last week: 2026-12-28) DRMC must key on
 | Script | Output |
 |---|---|
 | `extract_aging.py` | Gmail-based AR aging (`stg_ar_aging`). `parse_aging.py` finds the QuickBooks columns by HEADER NAME (since 2026-11-04; it used fixed positions before, and the 2026-10-27 / 10-30 exports with a different layout loaded Past Due blank, so the Daily Finance report showed Overdue = 0). A file missing Past Due, P.O. Number or another required column raises `AgingLayoutError`: nothing is loaded for that email, a `failed` row with `metadata.failure = 'parse'` goes in `pipeline.pipeline_runs`, the run email turns red (PARTIAL FAILURE) once, and later runs skip that email (`--reprocess` retries it). No Daily Finance report goes out for that day until accounting re-sends with the saved layout. One load per date (since 2026-11-30): when the file's "As of" date is already held by another day's email (a QuickBooks export with yesterday's header), `transform.resolve_ar_aging_as_of` stores the snapshot under its email day (ET) so no reader sums two snapshots; raw keeps the file's date. A file more than 3 days behind its email, or ahead of it, whose date is taken is refused before staging is touched, and the run turns red. |
-| `extract_sales.py` | Gmail-based sales detail (`stg_sales_detail`) |
+| `extract_sales.py` | Gmail-based sales detail (`stg_sales_detail`). Loads the "Sales by Product/Service Detail" attachment, or "Sales by Date Detail" when that is the only one attached (since 2026-12-14; same lines and amounts, but `balance` runs over the whole day instead of per product). A Daily Revenue Report email from the last 3 days with no usable sales file (none attached, unreadable, or without rows) turns the run email red (PARTIAL FAILURE) once, recorded as a `skipped` row with `metadata.skip_reason` (`no_sales_attachment`, `parse_error`, `no_rows`) in `pipeline.pipeline_runs`; a load error also turns it red |
+| `gmail_load_guard.py` | Shared by the two Gmail extractors (since 2026-12-14). An email counts as loaded only when its run finished: raw rows of a `failed` or `running` run are ignored, deleted and loaded again. A failed load is retried once after 2 minutes in the same run, then on later runs, with a red email each time. After 6 failed attempts it gives up (`metadata.failure = gave_up`; `--reprocess` retries). A file refused on purpose (`refused`) is not retried. An older email never replaces a newer one of the same ET day |
 | `extract_calendar_events.py` | Google Calendar events → `stg_calendar_events` (all kinds: leave/holiday/birthday/training/other) — incremental, AI-normalized. Since 2026-10-26 (Wave 2) every run also fills `person_note_normalized` (deterministic regex in `calendar_normalize.normalize_person_note`: `2pm onwards` / `2 PM Onwards` → `2:00 PM onwards`, `9am to 2pm` → `9:00 AM - 2:00 PM`, `until 12nn` → `Until 12:00 PM`; employee-id suffixes such as `200601` → NULL). The employee-id suffix also **decides the person** (since 2026-10-28, Jamil): when the id typed at the end of the event is in `ref_employees`, `emp_id` comes from it with `person_match_source = 'id_suffix'`, ahead of the name cache / exact / AI match (the creator is often filing for someone else). An id not in the roster (typo) falls back to name matching. One-time backfill of older rows: `_backfill_person_note.py` (dry run by default, `--apply` writes the note and re-points those people) |
 | `extract_daily_reports.py` | Daily reports + per-task work summaries. Every run re-reads each asset's live Swift `shortName` (`FullName_<emp_id>`) and the `stg_daily_reports` upsert refreshes `asset_name` on conflict (`emp_id` stays as first derived, so a malformed rename can never break the roster join) (since 2026-08-28; before that only status fields were updated, so a Swift rename such as a married surname never reached pre-created rows). Rolling window (default 30 days) plus a stale-status sweep: out-of-window tasks still non-terminal in staging get a status-only refresh, so late batch approvals (>30 days after the work date) still land. A weekly Apps Script trigger (`triggerDailyReportsDeep`, Sunday 5-6 AM ET) re-runs the same workflow with a 90-day window to also catch late requirement/timer edits. |
 | `run_onpoint_daily_reports.py` | OnPoint v1 API `time.approvals.list` (one report date + one status per call: it caps at 200 rows with no cursor, so a full page aborts the run) -> filed reports (submitted / approved / rejected) upserted into `data_raw.raw_onpoint_daily_reports` + `data_staging.stg_onpoint_daily_reports`; rows in the re-pulled window that OnPoint no longer lists are deleted in the same statement; a window with 0 reports aborts instead. `users.get` fills `stg_onpoint_users` (email = join key to the roster, refreshed daily). Token `ONPOINT_PAT` (time-admin scope). `--dry-run` pulls and counts only |
@@ -485,6 +488,10 @@ Gmail/Calendar/Sheets pipelines. In GHA they're injected from secrets
 Supabase MCP `apply_migration` or `psql`. Migrations are
 versioned 000+ at time of writing.
 
+304 turns row level security on for the 17 tables that had it off (deny-all, plus a `tdt_reader_read`
+policy on the three `tdt_reader` uses) and drops leftover `anon` / `authenticated` SELECT grants on 8 of
+them. The asset-task extractor now enables it on each new yearly partition.
+
 OntelDB Disk IO budget work (2026-11 / 2026-12): 291 swaps the two plain indexes on
 `data_raw.raw_asset_tasks_inc` for covering ones (`(asset_did) INCLUDE (task_did,
 last_updated, project_did)` and `(project_did) INCLUDE (task_did, asset_did)`) so the GCP
@@ -516,6 +523,12 @@ Swift and dispatch `daily-reports-rolling.yml`; rows outside the 30-day window n
 (within 5 min). First row: 200202 Rie Dilla -> Rie Pariscal. Rollback `301_..._ROLLBACK.sql`.
 Both files start with an md5 guard on the two live views: if either was changed since 301, they stop
 instead of undoing that change.
+
+Roster shift times and US daylight time (303): `ref_employees.shift_time_*_pht` were set under US
+daylight time; US-hours roles keep their Eastern hours, so on US standard time their shift is one
+hour later in PHT. `analytics.v_employee_shifts.follows_us_dst` says who (the roles of 296, minus
+`reference.ref_shift_dst_exempt`); My Timers' shift-end reminder reads it. Review the exempt rows at
+each US clock change. Do not move the roster times by hand: 296 and 300 already add the hour.
 
 Duplicate-group rule since 2026-09-17: ONLY the member removes timer entries. A
 member's Remove or Edit touches exactly the entry acted on; the system never writes an
