@@ -522,6 +522,12 @@ Swift and dispatch `daily-reports-rolling.yml`; rows outside the 30-day window n
 `asset_name` refresh cannot undo it. `mv_hr_report_review` picks it up on its next cron 9 build
 (within 5 min). First row: 200202 Rie Dilla -> Rie Pariscal. Rollback `301_..._ROLLBACK.sql`.
 
+Roster shift times and US daylight time (303): `ref_employees.shift_time_*_pht` were set under US
+daylight time; US-hours roles keep their Eastern hours, so on US standard time their shift is one
+hour later in PHT. `analytics.v_employee_shifts.follows_us_dst` says who (the roles of 296, minus
+`reference.ref_shift_dst_exempt`); My Timers' shift-end reminder reads it. Review the exempt rows at
+each US clock change. Do not move the roster times by hand: 296 and 300 already add the hour.
+
 Duplicate-group rule since 2026-09-17: ONLY the member removes timer entries. A
 member's Remove or Edit touches exactly the entry acted on; the system never writes an
 `entry_removals` row and never rejects a sibling. After each action the resolver
