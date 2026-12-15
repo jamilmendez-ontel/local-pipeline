@@ -1240,6 +1240,10 @@ def run_timer_transform(run_id: str = None):
 AR_AGING_MAX_HEADER_LAG_DAYS = 3
 
 
+class SnapshotRefused(ValueError):
+    """The file itself is wrong for its date: retrying the load cannot help."""
+
+
 def resolve_ar_aging_as_of(db, run_id: str):
     """Date to store this run's snapshot under, or None for the file's own date.
 
@@ -1266,7 +1270,7 @@ def resolve_ar_aging_as_of(db, run_id: str):
     as_of, email_day = row[0]["as_of_date"], row[0]["email_day"]
     lag = (email_day - as_of).days if email_day else 0
     if lag < 1 or lag > AR_AGING_MAX_HEADER_LAG_DAYS or row[0]["email_day_taken"]:
-        raise ValueError(
+        raise SnapshotRefused(
             f"AR Aging file says as of {as_of}, which another day's email already loaded, and its own "
             f"email day ({email_day}) cannot replace it. Nothing loaded to staging; check the file (--reprocess retries it)."
         )

@@ -21,16 +21,23 @@ import uuid
 import tempfile
 import argparse
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from config import (
     SCHEMA_RAW, SCHEMA_STAGING, SCHEMA_PIPELINE,
     get_logger, get_db, retry_db
 )
 from gmail_client import authenticate, search_messages, get_message_details, download_attachment
+from gmail_load_guard import (
+    clear_unfinished_rows, loaded_email_timestamps, mark_final, newer_email_loaded,
+    record_load_failure
+)
 from parse_aging import AgingLayoutError, parse_aging_excel
+from transform import SnapshotRefused
 
 logger = get_logger("ar_aging")
 
+ET_TZ = ZoneInfo("America/New_York")
 LOAD_BATCH_SIZE = 1000
 GMAIL_QUERY = 'subject:"Daily Revenue Report" has:attachment'
 ATTACHMENT_PATTERN = "Aging+Detail"
@@ -40,11 +47,7 @@ def get_existing_received_timestamps(db) -> set:
     """Get all email received timestamps already loaded into raw_ar_aging.
     Uses full timestamp (not just date) so multiple emails on the same day are each loaded.
     """
-    rows = db.fetch(
-        f'SELECT DISTINCT email_received_date FROM {SCHEMA_RAW}.raw_ar_aging '
-        f'WHERE email_received_date IS NOT NULL'
-    )
-    return {row["email_received_date"].strftime("%Y-%m-%d %H:%M:%S") for row in rows}
+    return loaded_email_timestamps(db, "raw_ar_aging", "ar_aging_extract")
 
 
 def get_rejected_received_timestamps(db) -> set:
@@ -164,7 +167,8 @@ def run_aging_pipeline(max_emails: int = 100, reprocess: bool = False):
     total_skipped = 0
     total_errors = 0
     processed_dates = []
-    parse_failures = []
+    problems = []
+    load_failures = []
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         for details in message_details:
@@ -182,6 +186,11 @@ def run_aging_pipeline(max_emails: int = 100, reprocess: bool = False):
                 continue
             if received_ts_str in rejected_timestamps:
                 logger.info("  SKIPPED -- attachment was rejected on an earlier run (use --reprocess to retry)")
+                total_skipped += 1
+                continue
+
+            if newer_email_loaded(received_date, existing_timestamps, ET_TZ):
+                logger.info("  SKIPPED -- a later email of the same day is already loaded")
                 total_skipped += 1
                 continue
 
@@ -205,14 +214,16 @@ def run_aging_pipeline(max_emails: int = 100, reprocess: bool = False):
                     record_parse_failure(db, received_date, filename, str(e))
                 except Exception as rec_err:
                     logger.error(f"  Could not record the rejection (will retry next run): {rec_err}")
-                parse_failures.append(f"{received_ts_str} UTC {filename}: {e}")
+                problems.append(f"{received_ts_str} UTC {filename}: {e}")
                 total_errors += 1
                 continue
             except Exception as e:
                 # Anything else (corrupt download, missing library) may be transient:
                 # not recorded, so the email is retried next run. Still turns the run red.
                 logger.error(f"  Parse error ({filename}), will retry next run: {e}")
-                parse_failures.append(f"{received_ts_str} UTC {filename}: unexpected parse error, will retry: {e}")
+                failure = f"{received_ts_str} UTC {filename}: unexpected parse error, will retry: {e}"
+                load_failures.append(failure)
+                problems.append(failure)
                 total_errors += 1
                 continue
 
@@ -230,6 +241,7 @@ def run_aging_pipeline(max_emails: int = 100, reprocess: bool = False):
             })
 
             try:
+                clear_unfinished_rows(db, "raw_ar_aging", received_date)
                 for i in range(0, len(rows), LOAD_BATCH_SIZE):
                     batch = rows[i:i + LOAD_BATCH_SIZE]
                     raw_rows = [
@@ -256,7 +268,14 @@ def run_aging_pipeline(max_emails: int = 100, reprocess: bool = False):
             except Exception as e:
                 logger.error(f"  Load/transform error: {e}")
                 complete_pipeline_run(db, run_id, "failed", error=str(e))
-                parse_failures.append(f"{received_ts_str} UTC {filename}: load/transform error: {e}")
+                if isinstance(e, SnapshotRefused):
+                    mark_final(db, run_id, "refused")
+                    problems.append(f"{received_ts_str} UTC {filename}: {e}")
+                else:
+                    next_step = record_load_failure(db, run_id, "ar_aging_extract", received_date)
+                    failure = f"{received_ts_str} UTC {filename}: load/transform error, {next_step}: {e}"
+                    load_failures.append(failure)
+                    problems.append(failure)
                 total_errors += 1
 
             try:
@@ -275,7 +294,7 @@ def run_aging_pipeline(max_emails: int = 100, reprocess: bool = False):
         logger.info(f"  Dates: {', '.join(sorted(processed_dates))}")
     logger.info(f"{'='*60}\n")
 
-    return {"processed": processed_dates, "parse_failures": parse_failures}
+    return {"processed": processed_dates, "problems": problems, "load_failures": load_failures}
 
 
 if __name__ == "__main__":

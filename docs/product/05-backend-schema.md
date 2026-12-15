@@ -449,7 +449,7 @@ Numbers 045, 269 and 270 were never used. 002, 008, 022, 104, 170, 177 and 217 e
 | 303 | `303_employee_shifts_us_dst.sql` | `v_employee_shifts.follows_us_dst` and the exempt list for the shift-end reminder |
 | 304 | `304_rls_on_remaining_tables.sql` | Row level security on the 17 tables that had it off |
 
-Rows 302 to 304 were applied to the database from pull requests #145, #146 and #149; their files reach `main` when those merge.
+Rows 302 and 303 were applied to the database from pull requests #145 and #146; their files reach `main` when those merge.
 
 ## 7. Known schema debts
 - The schema cannot be rebuilt from `migrations/` alone: `ref_employees`, `stg_daily_reports` and others were created outside it.

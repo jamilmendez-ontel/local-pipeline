@@ -42,6 +42,8 @@ class FakeDB:
     def fetch(self, sql, *args):
         if "raw_sales_detail" in sql:
             return [{"email_received_date": d} for d in self.loaded]
+        if "gave_up" in sql:
+            return []
         if "pipeline_runs" in sql:
             return [{"ts": _ts(d)} for d in self.reported]
         raise AssertionError(sql)
@@ -53,7 +55,8 @@ class FakeDB:
         self.executed.append((sql, rows))
 
     def raw_rows(self):
-        return [r for s, rows in self.executed if "raw_sales_detail" in s for r in rows]
+        return [r for s, rows in self.executed
+                if s.startswith("INSERT") and "raw_sales_detail" in s for r in rows]
 
     def run_inserts(self):
         return [a for s, a in self.executed if s.startswith("INSERT INTO") and "pipeline_runs" in s]
@@ -111,7 +114,7 @@ def test_email_already_loaded_is_not_loaded_again(run):
     received = _recent()
     db = FakeDB(loaded=[received])
     result = run(db, received, [BY_DATE])
-    assert result == {"processed": [], "problems": []}
+    assert result == {"processed": [], "problems": [], "load_failures": []}
     assert db.executed == []
 
 

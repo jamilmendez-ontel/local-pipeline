@@ -94,7 +94,7 @@ Reports and the date validator live in their own repositories.
 ## 5. Key journeys
 **Asset tasks.** Each TS project is read in parallel. A failed project is retried up to 3 times, 5 minutes apart. The run compares row counts with the last run; a drop of more than 10% should turn the email red and hold back the export (the comparison is repaired in PR #151). Then assets and tasks are merged, `asset_did` is filled in and the views refresh. Known gap: [02 §11](./02-technical-requirements.md#11-known-technical-gaps).
 
-**Revenue email.** Apps Script finds the unread email and starts the workflow. AR aging loads first, then sales. An email is keyed by its received time, so it loads once. A second email on the same Eastern day replaces the first in staging.
+**Revenue email.** Apps Script finds the unread email and starts the workflow. AR aging loads first, then sales. An email is keyed by its received time, so it loads once. If its load fails partway it is tried again after 2 minutes and on the next runs, and given up after 6 attempts. A second email on the same Eastern day replaces the first in staging.
 
 **Daily reports.** Swift and OnPoint land in separate tables. `analytics.v_daily_report_approvals` lays a filed OnPoint report over the Swift one for the same person and day, and DRMC reads the result.
 

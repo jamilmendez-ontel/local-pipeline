@@ -25,16 +25,21 @@ import uuid
 import tempfile
 import argparse
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from config import (
     SCHEMA_RAW, SCHEMA_STAGING, SCHEMA_PIPELINE,
     get_logger, get_db, retry_db
 )
 from gmail_client import authenticate, search_messages, get_message_details, download_attachment
+from gmail_load_guard import (
+    clear_unfinished_rows, loaded_email_timestamps, newer_email_loaded, record_load_failure
+)
 from parse_sales import parse_sales_excel
 
 logger = get_logger("sales_detail")
 
+ET_TZ = ZoneInfo("America/New_York")
 LOAD_BATCH_SIZE = 1000
 GMAIL_QUERY = 'subject:"Daily Revenue Report" has:attachment'
 # In order of preference. Both QuickBooks exports hold the same invoice lines and the
@@ -57,11 +62,7 @@ def get_existing_received_timestamps(db) -> set:
     """Get all email received timestamps already loaded into raw_sales_detail.
     Uses full timestamp (not just date) so multiple emails on the same day are each loaded.
     """
-    rows = db.fetch(
-        f'SELECT DISTINCT email_received_date FROM {SCHEMA_RAW}.raw_sales_detail '
-        f'WHERE email_received_date IS NOT NULL'
-    )
-    return {row["email_received_date"].strftime("%Y-%m-%d %H:%M:%S") for row in rows}
+    return loaded_email_timestamps(db, "raw_sales_detail", "sales_detail_extract")
 
 
 def get_reported_timestamps(db) -> set:
@@ -188,6 +189,7 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
     total_errors = 0
     processed_dates = []
     problems = []
+    load_failures = []
 
     def report_once(received_date, ts: str, reason: str, message: str, filenames: list):
         """Turn the run red for a recent email with no usable file, once per email."""
@@ -259,6 +261,11 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
                 total_skipped += 1
                 continue
 
+            if newer_email_loaded(received_date, existing_timestamps, ET_TZ):
+                logger.info("  SKIPPED -- a later email of the same day is already loaded")
+                total_skipped += 1
+                continue
+
             if not rows:
                 logger.error("  No sales rows found in the file -- nothing loaded")
                 total_errors += 1
@@ -278,6 +285,7 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
             })
 
             try:
+                clear_unfinished_rows(db, "raw_sales_detail", received_date)
                 for i in range(0, len(rows), LOAD_BATCH_SIZE):
                     batch = rows[i:i + LOAD_BATCH_SIZE]
                     raw_rows = [
@@ -304,7 +312,10 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
             except Exception as e:
                 logger.error(f"  Load/transform error: {e}")
                 complete_pipeline_run(db, run_id, "failed", error=str(e))
-                problems.append(f"{received_ts_str} UTC {filename}: load/transform error: {e}")
+                next_step = record_load_failure(db, run_id, "sales_detail_extract", received_date)
+                failure = f"{received_ts_str} UTC {filename}: load/transform error, {next_step}: {e}"
+                load_failures.append(failure)
+                problems.append(failure)
                 total_errors += 1
 
             try:
@@ -323,7 +334,7 @@ def run_sales_pipeline(max_emails: int = 100, reprocess: bool = False):
         logger.info(f"  Dates: {', '.join(sorted(processed_dates))}")
     logger.info(f"{'='*60}\n")
 
-    return {"processed": processed_dates, "problems": problems}
+    return {"processed": processed_dates, "problems": problems, "load_failures": load_failures}
 
 
 if __name__ == "__main__":
