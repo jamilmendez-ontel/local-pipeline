@@ -1,6 +1,6 @@
 # 05 · Backend Schema
 
-> **Owner:** Jamil Mendez · **Last reviewed:** 2026-12-14 against `main` @ `d41adba` and the live database
+> **Owner:** Jamil Mendez · **Last reviewed:** 2026-12-15 against `main` @ `28e6daa` and the live database
 > **Rule:** every migration file must have a row in the ledger (§6). `node scripts/check-product-docs.mjs` fails otherwise.
 > The naming and layering standard is `DATABASE_ARCHITECTURE.md` in the Ontel projects workspace, not in this repo.
 
@@ -122,7 +122,7 @@ pg_cron jobs this repo depends on (UTC):
 | `sheet_feed_ts_build` | :55 hourly | TS feed for Google Sheets, skipped when unchanged |
 | `vacuum_stg_asset_tasks`, `vacuum_stg_assets` | 07:30, 07:45 | Table upkeep |
 | `my-timers-shift-reminder`, `my-timers-task-ranges` | every 5 min; 21:30 | Belong to My Timers |
-| `dispatch-cadence-watch` | every 15 min | **Off** until its token is stored (302) |
+| `dispatch-cadence-watch` | every 15 min | **Off** until its token is stored (302); sends `source=pg_cron` (305) |
 
 The database also runs jobs owned by other projects. They are not listed here.
 
@@ -448,8 +448,9 @@ Numbers 045, 269 and 270 were never used. 002, 008, 022, 104, 170, 177 and 217 e
 | 302 | `302_dispatch_cadence_watch_cron.sql` | pg_cron trigger for the dispatch cadence watcher (applied, switched off) |
 | 303 | `303_employee_shifts_us_dst.sql` | `v_employee_shifts.follows_us_dst` and the exempt list for the shift-end reminder |
 | 304 | `304_rls_on_remaining_tables.sql` | Row level security on the 17 tables that had it off |
+| 305 | `305_dispatch_cadence_watch_source_input.sql` | The cadence watcher's pg_cron job marks its runs `(pg_cron)` (applied after #145 merges) |
 
-Rows 302 and 303 were applied to the database from pull requests #145 and #146; their files reach `main` when those merge.
+Row 302 was applied to the database from pull request #145; its file reaches `main` when that merges. Row 305 is applied right after that merge.
 
 ## 7. Known schema debts
 - The schema cannot be rebuilt from `migrations/` alone: `ref_employees`, `stg_daily_reports` and others were created outside it.

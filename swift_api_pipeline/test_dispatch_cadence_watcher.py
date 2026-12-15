@@ -5,12 +5,14 @@ from datetime import datetime, timedelta, timezone
 from dispatch_cadence_watcher import (
     ANY_DISPATCH,
     CHECK_EVENTS,
+    CHECK_TITLE_MARKERS,
     CHECKS,
     WATCHER_TRIGGER,
     build_email,
     decide,
     evaluate,
     load_state,
+    newest_matching,
     parse_ts,
     save_state,
 )
@@ -151,6 +153,40 @@ def test_dead_watcher_trigger_is_reported_with_its_runbook():
     assert "If Watcher trigger (pg_cron) is breached" in body
     assert "OntelDB Vault secret github_cadence_watch_token" in body  # rotation map
     assert "ONPOINT_LAST_DISPATCH_MS" not in body
+
+
+def test_trigger_only_breach_does_not_blame_the_apps_script_pat():
+    nw = newest(2, 2, 2)
+    nw[WATCHER_TRIGGER] = NOW - timedelta(minutes=90)
+    ages, breaches = evaluate(nw, NOW)
+    subject, body = build_email("alert", ages, nw, breaches, NOW)
+    assert subject == "Dispatch cadence: watcher trigger (pg_cron) STOPPED"
+    assert "No repository_dispatch run" not in body
+    assert "Most likely cause: the GitHub PAT in the Apps Script" not in body
+    assert "has not started this watcher within 45 min" in body
+
+
+def test_dispatch_and_trigger_breach_names_both():
+    nw = newest(40, 40, 40)
+    nw[WATCHER_TRIGGER] = NOW - timedelta(minutes=90)
+    ages, breaches = evaluate(nw, NOW)
+    subject, body = build_email("alert", ages, nw, breaches, NOW)
+    assert "repository_dispatch runs STOPPED" in subject
+    assert "No repository_dispatch run" in body
+    assert "Watcher trigger (pg_cron) (45 min)" not in body.split("\n")[1]
+    assert "pg_cron trigger of this watcher has stopped too" in body
+    assert "Most likely cause: the GitHub PAT in the Apps Script" in body
+
+
+def test_manual_runs_do_not_count_for_the_trigger():
+    assert CHECK_TITLE_MARKERS == {WATCHER_TRIGGER: "(pg_cron)"}
+    runs = [
+        {"display_title": "Watch: Dispatch Cadence (manual)", "created_at": "2026-10-26T11:59:00Z"},
+        {"display_title": "Watch: Dispatch Cadence (pg_cron)", "created_at": "2026-10-26T11:10:00Z"},
+    ]
+    assert newest_matching(runs, "(pg_cron)") == datetime(2026, 10, 26, 11, 10, tzinfo=timezone.utc)
+    assert newest_matching(runs) == datetime(2026, 10, 26, 11, 59, tzinfo=timezone.utc)
+    assert newest_matching(runs[:1], "(pg_cron)") is None
 
 
 # --- decide (no email storm) -----------------------------------------------

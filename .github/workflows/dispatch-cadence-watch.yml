@@ -1,4 +1,7 @@
 name: "Watch: Dispatch Cadence"
+# The title says who started the run. Only "(pg_cron)" runs count for the
+# Watcher trigger check, so a manual run cannot hide a dead trigger.
+run-name: "Watch: Dispatch Cadence (${{ github.event_name == 'workflow_dispatch' && (inputs.source || 'manual') || github.event_name }})"
 
 # Alerts Jamil when repository_dispatch runs stop arriving (OnPoint INIT-827).
 # On 2026-09-30 the Apps Script dispatch PAT expired and every dispatch-driven
@@ -30,6 +33,10 @@ on:
         description: "Dry run (print ages, no email, no state change)"
         required: false
         default: "false"
+      source:
+        description: "Who started the run. The OntelDB pg_cron job sends pg_cron; leave manual"
+        required: false
+        default: "manual"
       threshold_min:
         description: "Staleness threshold in minutes (OnPoint Daily Reports never goes below 45; 0 = every check breaches, exercises the email path; the next run then sends the recovery email)"
         required: false

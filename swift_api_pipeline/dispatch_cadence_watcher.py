@@ -93,6 +93,10 @@ CHECKS = {
 }
 # Run event that counts as a heartbeat; repository_dispatch unless listed here.
 CHECK_EVENTS = {WATCHER_TRIGGER: "workflow_dispatch"}
+# Only runs whose title carries this marker count for the check. The pg_cron job
+# sends inputs.source=pg_cron and the workflow's run-name puts it in the title, so
+# a manual workflow_dispatch run (dry run, threshold_min=0) cannot hide a dead trigger.
+CHECK_TITLE_MARKERS = {WATCHER_TRIGGER: "(pg_cron)"}
 # Per-check floors (minutes) for checks whose normal cadence is slower than the
 # 5-min heartbeats: a lower --threshold-min never drops them below their normal
 # gaps. Exception: threshold_min=0 applies to every check (exercises the email path).
@@ -187,11 +191,22 @@ def build_email(action, ages, newest, breaches, now, threshold_min=THRESHOLD_MIN
                 "Every check is back under the threshold."]
     else:
         tag = "still stopped" if action == "remind" else "STOPPED"
-        subject = f"Dispatch cadence: repository_dispatch runs {tag} ({len(breaches)} check(s))"
-        head = [f"Dispatch cadence watcher: dispatches {tag}",
-                "No repository_dispatch run within the threshold for: "
-                + ", ".join(f"{_label(b)} ({threshold_for(b, threshold_min):g} min)"
-                            for b in breaches) + "."]
+        dispatch_breaches = [b for b in breaches if b != WATCHER_TRIGGER]
+        if dispatch_breaches:
+            subject = (f"Dispatch cadence: repository_dispatch runs {tag} "
+                       f"({len(breaches)} check(s))")
+            head = [f"Dispatch cadence watcher: dispatches {tag}",
+                    "No repository_dispatch run within the threshold for: "
+                    + ", ".join(f"{_label(b)} ({threshold_for(b, threshold_min):g} min)"
+                                for b in dispatch_breaches) + "."]
+            if WATCHER_TRIGGER in breaches:
+                head.append("The OntelDB pg_cron trigger of this watcher has stopped too.")
+        else:
+            subject = f"Dispatch cadence: watcher trigger (pg_cron) {tag}"
+            head = [f"Dispatch cadence watcher: its pg_cron trigger {tag}",
+                    "The OntelDB job dispatch-cadence-watch has not started this "
+                    f"watcher within {threshold_for(WATCHER_TRIGGER, threshold_min):g} min. "
+                    "The dispatches themselves are arriving."]
     lines = head + ["", f"Checked at: {now_et:%Y-%m-%d %I:%M %p} ET", ""]
     for name in CHECKS:
         if name not in ages:
@@ -201,15 +216,15 @@ def build_email(action, ages, newest, breaches, now, threshold_min=THRESHOLD_MIN
         mark = "BREACHED" if name in breaches else "ok"
         lines.append(f"  - [{mark}] {_label(name)}: newest run {_fmt_age(ages[name])}{when}")
     if action != "recover":
-        lines += [
-            "",
-            "Most likely cause: the GitHub PAT in the Apps Script Script Properties "
-            "(GITHUB_TOKEN) expired or was revoked. If only one heartbeat is "
-            "breached, it is that Apps Script project: Daily Reports (Rolling) = "
-            "ontel account daily_reports_trigger; User Priorities = nanoninth "
-            "account pipeline_trigger. Also check the Apps Script trigger list "
-            "and executions.",
-        ]
+        lines.append("")
+        if any(b != WATCHER_TRIGGER for b in breaches):
+            lines.append(
+                "Most likely cause: the GitHub PAT in the Apps Script Script Properties "
+                "(GITHUB_TOKEN) expired or was revoked. If only one heartbeat is "
+                "breached, it is that Apps Script project: Daily Reports (Rolling) = "
+                "ontel account daily_reports_trigger; User Priorities = nanoninth "
+                "account pipeline_trigger. Also check the Apps Script trigger list "
+                "and executions.")
         if ONPOINT_REPORTS in breaches:
             lines.append(
                 "If ONLY OnPoint Daily Reports is breached: the Rolling trigger still "
@@ -272,18 +287,30 @@ def get_token():
         raise SystemExit("No GITHUB_TOKEN/GH_TOKEN and `gh auth token` failed")
 
 
-def newest_dispatch_run(repo, workflow_file, token, event="repository_dispatch"):
-    """created_at of the newest run started by `event` (None when none)."""
+def newest_matching(runs, title_marker=None):
+    """created_at of the newest run whose display_title has title_marker (None = any)."""
+    for run in runs:
+        if title_marker is None or title_marker in (run.get("display_title") or ""):
+            return parse_ts(run["created_at"])
+    return None
+
+
+def newest_dispatch_run(repo, workflow_file, token, event="repository_dispatch",
+                        title_marker=None):
+    """created_at of the newest run started by `event` (None when none).
+
+    With title_marker, the newest of the last 30 such runs whose title has it."""
     base = f"https://api.github.com/repos/{repo}/actions"
     path = f"/workflows/{workflow_file}/runs" if workflow_file else "/runs"
+    per_page = 30 if title_marker else 1
     req = urllib.request.Request(
-        f"{base}{path}?event={event}&per_page=1",
+        f"{base}{path}?event={event}&per_page={per_page}",
         headers={"Authorization": f"Bearer {token}",
                  "Accept": "application/vnd.github+json",
                  "X-GitHub-Api-Version": "2022-11-28"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         runs = json.load(resp).get("workflow_runs") or []
-    return parse_ts(runs[0]["created_at"]) if runs else None
+    return newest_matching(runs, title_marker)
 
 
 # ---------------------------------------------------------------------------
@@ -322,7 +349,8 @@ def main():
     token = get_token()
     now = datetime.now(timezone.utc)
     newest = {name: newest_dispatch_run(args.repo, wf, token,
-                                        CHECK_EVENTS.get(name, "repository_dispatch"))
+                                        CHECK_EVENTS.get(name, "repository_dispatch"),
+                                        CHECK_TITLE_MARKERS.get(name))
               for name, wf in CHECKS.items()}
     ages, breaches = evaluate(newest, now, args.threshold_min)
     for name in CHECKS:
