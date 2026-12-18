@@ -257,6 +257,21 @@ def _collect_parts(payload: dict, parts: list):
         _collect_parts(sub_part, parts)
 
 
+def _name_key(text: str) -> str:
+    """Lower-case letters and digits only: 'Sales+by++ProductService' -> 'salesbyproductservice'."""
+    return re.sub(r"[^0-9a-z]", "", text.lower())
+
+
+def attachment_matches(filename: str, pattern: str) -> bool:
+    """True when `pattern` appears in `filename`, ignoring case, spaces and punctuation.
+
+    QuickBooks names its exports with '+' for spaces ('ONTEL+LLC_AR+Aging+Detail ...'), but a
+    file saved and re-attached by hand comes through with spaces and '_' for '/'
+    ('ONTEL LLC_A_R Aging Detail Report ...', 2026-12-18). Both must match.
+    """
+    return _name_key(pattern) in _name_key(filename)
+
+
 def download_attachment(
     service,
     message_id: str,
@@ -280,7 +295,7 @@ def download_attachment(
     # Find matching attachment
     matching_part = None
     for part in details["parts"]:
-        if filename_pattern in part["filename"]:
+        if attachment_matches(part["filename"], filename_pattern):
             matching_part = part
             break
 
