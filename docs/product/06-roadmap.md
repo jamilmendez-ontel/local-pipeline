@@ -1,6 +1,6 @@
 # 06 · Roadmap and Open Items
 
-> **Owner:** Jamil Mendez · **Last reviewed:** 2026-12-14 against `main` @ `d41adba`
+> **Owner:** Jamil Mendez · **Last reviewed:** 2026-12-15 against `main` @ `28e6daa`
 > Move items between sections in the same PR that changes their state.
 
 ## 1. Shipped (timeline)
@@ -18,13 +18,10 @@
 | **Daylight saving** | Nov to Dec | US-hours roles keep Eastern time in tardy and schedule views |
 
 ## 2. In flight
-| Item | State on 2026-12-14 | Next step |
+| Item | State on 2026-12-15 | Next step |
 |---|---|---|
-| Gmail loads: retry a load that failed partway (#148) | Open | One approval |
 | Asset tasks: keep a project that did not load, repair the drop alarm (#151) | Open | One approval |
-| Row level security on the remaining tables (#149, migration 304) | Applied; file in the PR | One approval |
-| Shift rule for US daylight saving (#146, migration 303) | Applied; approved | Merge |
-| Reliable trigger for the cadence watcher (#145, migration 302) | Applied, switched off | Owner stores the token, then activate, then merge |
+| Reliable trigger for the cadence watcher (#145, migrations 302 + 305) | 302 applied, switched off | Owner stores the token, activate, merge, then apply 305 |
 | Incremental asset tasks | Shadow, compared nightly | Plan the switch of every reader |
 
 ## 3. Waiting on a decision

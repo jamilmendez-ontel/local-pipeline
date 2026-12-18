@@ -5,7 +5,7 @@
 -- Swift on every rolling run (PR #55), so a staging-only UPDATE would be reverted.
 -- Views are replaced in place (same columns): dependents mv_hr_report_review,
 -- v_approver_options, v_daily_report_approver_stats, v_division_options, v_position_options.
--- Generated from the live bodies by out/m301/gen.py (md5 guards in the script).
+-- Generated from the live bodies by out/m301/gen.py (md5 guards there and below).
 -- STATUS: APPLIED 2026-12-11 08:40 AM ET through the session pooler (out/m301/gen.py --apply):
 --   md5 guards on both live view bodies (approvals 2ea0665a..., directory 1e1aa39c...); dry run
 --   rolled back first (05:32 ET). New md5s eeff0be3... / 84844c5f...
@@ -13,6 +13,23 @@
 --   v_daily_report_approvals since Nov 1 5,002 = 5,002 rows, 41 changed, all Rie; approver names
 --   unchanged; RLS on, anon/authenticated revoked. mv_hr_report_review follows on its 5-min rebuild.
 BEGIN;
+-- Guard: stop if either view is neither its pre-301 nor its 301 body, so a re-run cannot silently
+-- undo a later change. If it fires, regenerate this file from the live bodies.
+DO $guard$
+DECLARE
+    v_appr text := md5(pg_get_viewdef('analytics.v_daily_report_approvals'::regclass));
+    v_dir  text := md5(pg_get_viewdef('analytics.v_employee_directory'::regclass));
+BEGIN
+    IF v_appr NOT IN ('2ea0665a0e14216a65d69967e707ab4a',   -- pre-301
+                      'eeff0be3645dacba2bee054915e08af5') THEN -- 301
+        RAISE EXCEPTION '301 guard: analytics.v_daily_report_approvals changed since 301 (md5 %)', v_appr;
+    END IF;
+    IF v_dir NOT IN ('1e1aa39c8653be876a7d7b96727f670c',   -- pre-301
+                     '84844c5f82891a28975307c8400d3837') THEN -- 301
+        RAISE EXCEPTION '301 guard: analytics.v_employee_directory changed since 301 (md5 %)', v_dir;
+    END IF;
+END
+$guard$;
 CREATE TABLE IF NOT EXISTS reference.ref_employee_display_name (
     emp_id        text PRIMARY KEY,
     display_name  text NOT NULL CHECK (btrim(display_name) <> ''),

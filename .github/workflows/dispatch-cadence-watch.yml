@@ -1,11 +1,16 @@
 name: "Watch: Dispatch Cadence"
+# The title says who started the run. Only "(pg_cron)" runs count for the
+# Watcher trigger check, so a manual run cannot hide a dead trigger.
+run-name: "Watch: Dispatch Cadence (${{ github.event_name == 'workflow_dispatch' && (inputs.source || 'manual') || github.event_name }})"
 
 # Alerts Jamil when repository_dispatch runs stop arriving (OnPoint INIT-827).
 # On 2026-09-30 the Apps Script dispatch PAT expired and every dispatch-driven
 # pipeline stopped for 22 h with no alert. This watcher lists runs with the
-# built-in GITHUB_TOKEN (actions: read), so it never depends on that PAT, and
-# it runs on GHA cron only (never repository_dispatch, which would die with
-# the thing it watches).
+# built-in GITHUB_TOKEN (actions: read), so the check never depends on that PAT, and
+# it never runs on repository_dispatch, which would die with the thing it
+# watches. Its clock is the OntelDB pg_cron job dispatch-cadence-watch
+# (migration 302, workflow_dispatch every 15 min). That job does use the same
+# PAT: if it dies, only the GHA schedule below is left to raise the alert.
 #
 # Checks: newest dispatch run of any workflow + the two 5-min heartbeats
 # (Daily Reports Rolling = ontel Apps Script, User Priorities = nanoninth
@@ -13,7 +18,8 @@ name: "Watch: Dispatch Cadence"
 # (same Rolling trigger, about every 15 min) breached past 45 min. 30 days of history: dispatches run
 # 24/7, worst normal gap 5.6 min overall / 10 min per heartbeat.
 #
-# Every 15 min at off-peak minutes (GHA cron is often late near :00). State
+# The GHA schedule below is only the backstop: GitHub really ran it 1 to 4 times
+# a day (2026-11-25 to 12-14). Those runs report a stopped pg_cron trigger. State
 # (alerting or not) rides in actions/cache so an outage emails once, then a
 # reminder every 6 h, then once on recovery. See
 # swift_api_pipeline/dispatch_cadence_watcher.py.
@@ -27,8 +33,12 @@ on:
         description: "Dry run (print ages, no email, no state change)"
         required: false
         default: "false"
+      source:
+        description: "Who started the run. The OntelDB pg_cron job sends pg_cron; leave manual"
+        required: false
+        default: "manual"
       threshold_min:
-        description: "Staleness threshold in minutes (0 = exercise the email path; the next run then sends the recovery email)"
+        description: "Staleness threshold in minutes (OnPoint Daily Reports never goes below 45; 0 = every check breaches, exercises the email path; the next run then sends the recovery email)"
         required: false
         default: "30"
 
