@@ -87,7 +87,8 @@ Live size on 2026-12-14: `data_raw` 36 GB, `data_staging` 15 GB, `analytics` 0.5
 ### Main serving objects (`analytics`)
 | Object | Reads | Used by |
 |---|---|---|
-| `v_daily_report_approvals` | Swift and OnPoint reports, approvals, roster | DRMC |
+| `v_daily_report_days` | Swift report rows, roster, OnPoint reports | The two rows below |
+| `v_daily_report_approvals` | The view above, OnPoint reports, approvals, roster | DRMC |
 | `mv_hr_report_review`, `v_hr_report_review` | The view above, timers | DRMC monitoring |
 | `mv_daily_report_task_rollup`, `mv_timer_day_rollup` | Report hours; clean timers | The two above |
 | `mv_timer_revenue`, `mv_timer_revenue_daily` | Clean timers, tasks, rates | Revenue in DRMC |
@@ -448,6 +449,7 @@ Numbers 045, 269 and 270 were never used. 002, 008, 022, 104, 170, 177 and 217 e
 | 302 | `302_dispatch_cadence_watch_cron.sql` | pg_cron trigger for the dispatch cadence watcher (applied, switched off) |
 | 303 | `303_employee_shifts_us_dst.sql` | `v_employee_shifts.follows_us_dst` and the exempt list for the shift-end reminder |
 | 304 | `304_rls_on_remaining_tables.sql` | Row level security on the 17 tables that had it off |
+| 305 | `305_drmc_daily_report_days.sql` | One row per employee and day for DRMC without needing a Swift row (for days from 2027-01-01) |
 
 Rows 302 and 303 were applied to the database from pull requests #145 and #146; their files reach `main` when those merge.
 
