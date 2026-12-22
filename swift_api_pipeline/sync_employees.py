@@ -98,6 +98,19 @@ SIMPLE_FIELDS = {"last_name", "first_name", "middle_name", "full_name",
                  "immediate_supervisor", "shift_time_in_pht", "shift_time_out_pht"}
 
 
+# A departure's last approved work date, from Swift and from OnPoint (daily reports are
+# filed on OnPoint since 2026-11; Swift's report rows end 2026-12-31).
+LAST_APPROVED_DAY_SQL = """
+SELECT emp_id, max(work_date) AS last_day FROM (
+  SELECT emp_id, work_date FROM data_staging.stg_daily_reports
+  WHERE emp_id = ANY($1) AND approved_on IS NOT NULL
+  UNION ALL
+  SELECT emp_id, work_date FROM analytics.v_onpoint_daily_reports
+  WHERE emp_id = ANY($1) AND onpoint_status = 'approved'
+) d GROUP BY emp_id
+"""
+
+
 def _parse_date(val):
     val = (val or "").strip()
     if not val or val in ("None", "FALSE", "TRUE", "-", "#VALUE!"):
@@ -250,11 +263,7 @@ def sync(db, sheet_employees, effective_date, apply=False):
     if resigned_employees:
         _rids = [e["emp_id"] for e in resigned_employees]
         _ld = retry_db(
-            lambda: db.fetch(
-                "SELECT emp_id, max(work_date) AS last_day FROM data_staging.stg_daily_reports "
-                "WHERE emp_id = ANY($1) AND approved_on IS NOT NULL GROUP BY emp_id",
-                _rids,
-            ),
+            lambda: db.fetch(LAST_APPROVED_DAY_SQL, _rids),
             description="last approved work date for departures",
         ) or []
         resign_last_day = {str(r["emp_id"]): r["last_day"] for r in _ld}
