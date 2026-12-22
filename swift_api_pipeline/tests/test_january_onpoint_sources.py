@@ -25,5 +25,13 @@ def test_roster_chat_lists_onpoint_filers_with_no_roster_email():
     import roster_gap_watcher as m
     text = m.build_chat_text([], [], [], [{"user_name": "New Hire", "email": "new.hire@ontel.co", "reports": 3, "last_report": "2027-01-05"}])
     assert "1 OnPoint user(s) filing daily reports" in text
-    assert "New Hire <new.hire@ontel.co> | 3 report(s), last 2027-01-05" in text
+    assert "New Hire (new.hire@ontel.co) | 3 report(s), last 2027-01-05" in text
     assert m.build_chat_text([], [], []) == "*Roster watcher*"
+
+
+def test_chat_text_cannot_carry_links_or_formatting_from_a_name():
+    import roster_gap_watcher as m
+    text = m.build_chat_text([], [], [], [{"user_name": "<https://evil.example|Click> *me*\nnext", "email": "x@ontel.co", "reports": 1, "last_report": "2027-01-05"}])
+    line = text.splitlines()[-1]
+    assert "<" not in line and ">" not in line and "*" not in line and "|" not in line.split(" | ")[0]
+    assert "https://evil.example" in line and "\n" not in line
