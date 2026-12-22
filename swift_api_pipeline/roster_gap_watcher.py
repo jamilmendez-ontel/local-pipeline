@@ -245,6 +245,13 @@ def _chat_safe(value, limit: int = 80) -> str:
     return text[:limit]
 
 
+def _chat_email(value) -> str:
+    """An email exactly as typed (underscores kept: HR must copy it), in Chat code style so _ cannot
+    become italics. Only address characters are kept, so it cannot carry a link or leave the code span."""
+    text = "".join(ch for ch in str(value or "") if ch.isalnum() or ch in "._%+-@")[:120]
+    return f"`{text}`" if text else ""
+
+
 def build_chat_text(gaps: list, mismatches: list, resigned: list = None, onpoint_unmapped: list = None) -> str:
     resigned = resigned or []
     onpoint_unmapped = onpoint_unmapped or []
@@ -255,7 +262,7 @@ def build_chat_text(gaps: list, mismatches: list, resigned: list = None, onpoint
                      f"roster — please add them to the roster sheet so they sync:")
         for r in gaps:
             known = ", ".join(filter(None, [
-                _chat_safe(r["email"]) or None,
+                _chat_email(r["email"]) or None,
                 _chat_safe(r["carrier_group"]) or None,
                 f"hired {r['hire_date']}" if r["hire_date"] else None,
             ]))
@@ -265,19 +272,19 @@ def build_chat_text(gaps: list, mismatches: list, resigned: list = None, onpoint
         lines.append(f"{len(resigned)} employee(s) set INACTIVE (removed from the HR active roster):")
         for e in resigned:
             lines.append(f"- {_chat_safe(e.get('full_name', ''))} ({_chat_safe(e.get('emp_id', ''))})"
-                         + (f" <{_chat_safe(e.get('email'))}>" if e.get('email') else ""))
+                         + (f" ({_chat_email(e.get('email'))})" if e.get('email') else ""))
     if onpoint_unmapped:
         lines.append("")
         lines.append(f"{len(onpoint_unmapped)} OnPoint user(s) filing daily reports with an email on no roster row "
                      f"(add them to the roster sheet, or fix the email, so DRMC shows their reports):")
         for o in onpoint_unmapped:
-            lines.append(f"- {_chat_safe(o['user_name'] or o['email'])} ({_chat_safe(o['email'])}) | {o['reports']} report(s), last {o['last_report']}")
+            lines.append(f"- {_chat_safe(o['user_name'] or o['email'])} ({_chat_email(o['email'])}) | {o['reports']} report(s), last {o['last_report']}")
     if mismatches:
         lines.append("")
         lines.append("Timer emails that match no roster email (fix the roster sheet email):")
         for m in mismatches:
             lines.append(
-                f"- {_chat_safe(m['user_name'])} ({_chat_safe(m['email'])}) | {m['entries']} entries, last {m['last_entry']}"
+                f"- {_chat_safe(m['user_name'])} ({_chat_email(m['email'])}) | {m['entries']} entries, last {m['last_entry']}"
             )
     return "\n".join(lines)
 
