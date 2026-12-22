@@ -348,9 +348,9 @@ Swift report row of the same person and day, from 2026-11-01:
   or the OnPoint report's notes + hours in their place).
 
 Not carried over (by decision, 2026-11-20): approver / approved-at and attachments.
-Swift pre-creates its daily report rows a year ahead; the overlay needs one per
-person-day, so before those run out (last week: 2026-12-28) DRMC must key on
-`emp_id` + `work_date` instead of the Swift `task_did`.
+Swift's pre-created daily report rows stop at 2026-12-31. From 2027-01-01
+`analytics.v_daily_report_days` (migration 305) generates the missing person-days
+from the roster, so OnPoint reports and missing-report flags keep working.
 
 ### Other extractors
 
