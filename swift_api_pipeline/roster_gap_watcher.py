@@ -101,6 +101,27 @@ def find_missing_reporters(db):
     ))
 
 
+# OnPoint users who filed a daily report recently but whose email matches no roster
+# email. Their reports cannot be tied to an employee, so DRMC does not show them.
+# OnPoint has no employee ID, so these are reported for HR to add, never appended.
+UNMAPPED_ONPOINT_FILERS_SQL = """
+SELECT u.email, u.name AS user_name, count(*) AS reports, max(r.report_date) AS last_report
+FROM data_staging.stg_onpoint_daily_reports r
+JOIN data_staging.stg_onpoint_users u ON u.user_id = r.user_id
+WHERE r.report_date >= current_date - ($1 || ' days')::interval
+  AND (r.self_reported_hours IS NOT NULL OR r.submitted_at IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM reference.ref_employee_emails ea WHERE lower(ea.email) = u.email)
+  AND NOT EXISTS (SELECT 1 FROM reference.ref_employees re WHERE lower(re.email) = u.email)
+GROUP BY u.email, u.name
+ORDER BY max(r.report_date) DESC, u.email
+"""
+
+
+def find_unmapped_onpoint_filers(db):
+    """OnPoint users filing reports with no roster email (see UNMAPPED_ONPOINT_FILERS_SQL)."""
+    return retry_db(lambda: db.fetch(UNMAPPED_ONPOINT_FILERS_SQL, str(LOOKBACK_DAYS)))
+
+
 def find_orphan_timer_emails(db):
     """Recent timer emails that match no roster email (identity mismatches)."""
     return retry_db(lambda: db.fetch(
@@ -216,8 +237,9 @@ def append_rows_to_sheet(rows: list) -> None:
     logger.info(f"Appended {len(values)} row(s) to roster sheet")
 
 
-def build_chat_text(gaps: list, mismatches: list, resigned: list = None) -> str:
+def build_chat_text(gaps: list, mismatches: list, resigned: list = None, onpoint_unmapped: list = None) -> str:
     resigned = resigned or []
+    onpoint_unmapped = onpoint_unmapped or []
     lines = ["*Roster watcher*"]
     if gaps:
         lines.append("")
@@ -236,6 +258,12 @@ def build_chat_text(gaps: list, mismatches: list, resigned: list = None) -> str:
         for e in resigned:
             lines.append(f"- {e.get('full_name', '')} ({e.get('emp_id', '')})"
                          + (f" <{e.get('email')}>" if e.get('email') else ""))
+    if onpoint_unmapped:
+        lines.append("")
+        lines.append(f"{len(onpoint_unmapped)} OnPoint user(s) filing daily reports with an email on no roster row "
+                     f"(add them to the roster sheet, or fix the email, so DRMC shows their reports):")
+        for o in onpoint_unmapped:
+            lines.append(f"- {o['user_name'] or o['email']} <{o['email']}> | {o['reports']} report(s), last {o['last_report']}")
     if mismatches:
         lines.append("")
         lines.append("Timer emails that match no roster email (fix the roster sheet email):")
@@ -315,6 +343,10 @@ def main():
         for r in rows:
             print(f"  {r['emp_id']} | {r['full_name']} | {r['email'] or 'no email'}"
                   f" | {r['carrier_group'] or 'no CG'} | hired {r['hire_date'] or '?'}")
+        onpoint_unmapped = find_unmapped_onpoint_filers(db)
+        print(f"OnPoint filers with no roster email (last {LOOKBACK_DAYS}d): {len(onpoint_unmapped)}")
+        for o in onpoint_unmapped:
+            print(f"  {o['user_name']} <{o['email']}> {o['reports']} report(s), last {o['last_report']}")
         print(f"Orphan timer emails: {len(mismatches)}")
         for m in mismatches:
             print(f"  {m['user_name']} <{m['email']}> last {m['last_entry']}")
@@ -338,12 +370,12 @@ def main():
             resigned = summary.get("resigned", []) if summary else []
             update_sync_watermark(db, modified_time)
 
-        if not rows and not mismatches and not resigned:
+        if not rows and not mismatches and not resigned and not onpoint_unmapped:
             print("No gaps, mismatches, or departures; nothing to report.")
             return
 
         if not args.no_chat:
-            post_chat(build_chat_text(rows, mismatches, resigned))
+            post_chat(build_chat_text(rows, mismatches, resigned, onpoint_unmapped))
     finally:
         close_db()
 
