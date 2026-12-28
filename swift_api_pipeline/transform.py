@@ -1475,7 +1475,7 @@ def run_sales_detail_transform(run_id: str = None):
 
 
 def backfill_asset_did():
-    """Backfill asset_did on stg_timer_activities and stg_qa_form from stg_assets."""
+    """Backfill asset_did on stg_qa_form and carrier_group on stg_assets."""
     print(f"\n{'='*60}")
     print(f"Asset DID Backfill")
     print(f"Started: {datetime.now():%Y-%m-%d %H:%M:%S}")
@@ -1494,9 +1494,7 @@ def backfill_asset_did():
     )
 
     if result:
-        timer_updated = result.get("timer_updated", 0)
         qa_form_updated = result.get("qa_form_updated", 0)
-        print(f"  Timer rows updated:   {timer_updated:,}")
         print(f"  QA Form rows updated: {qa_form_updated:,}")
     else:
         print("  RPC returned no data")

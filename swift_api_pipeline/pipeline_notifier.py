@@ -79,7 +79,6 @@ PIPELINE_TABLES = {
         ("data_staging", "stg_sales_detail"),
     ],
     "Asset DID Backfill": [
-        ("data_staging", "stg_timer_activities"),
         ("data_staging", "stg_qa_form"),
     ],
     "Analytics MV Refresh": [],
