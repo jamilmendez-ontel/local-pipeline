@@ -1,5 +1,7 @@
 -- 306: backfill_asset_did() stops updating the frozen v1 timer table.
--- STATUS: NOT APPLIED.
+-- STATUS: APPLIED 2026-12-28 via MCP. VERIFIED: live body md5 3cbca75542ec8ef2752650335d7de1bb,
+--   grants, owner and SECURITY DEFINER unchanged; one call took 14 s and returned (0, 0), with no
+--   scan of stg_timer_activities.
 -- Rollback: 306_backfill_asset_did_qa_only_ROLLBACK.sql
 --
 -- Why: the v1 Swift timer extract was retired on 2026-11-25 (migration 297), so
@@ -19,6 +21,7 @@
 -- Verify after apply: SELECT * FROM data_staging.backfill_asset_did() returns timer_updated = 0,
 -- and the next Pipeline: Asset Tasks and Pipeline: Timer runs are green.
 
+BEGIN;
 SET LOCAL lock_timeout = '15s';
 SET LOCAL statement_timeout = '60s';
 
@@ -87,3 +90,5 @@ SET description = 'Frozen v1 copy of the Swift timers, last loaded 2026-11-25',
     data_notes = 'Uncorrected and with duplicates. No longer loaded or updated. Later timers are in stg_timer_activities_inc.',
     updated_at = now()
 WHERE schema_name = 'data_staging' AND table_name = 'stg_timer_activities' AND column_name IS NULL;
+
+COMMIT;
