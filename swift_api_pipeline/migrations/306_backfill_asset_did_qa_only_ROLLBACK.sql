@@ -1,6 +1,6 @@
 -- Rollback of 306: the function, table comment and metadata row as they were before it.
--- Run in one transaction.
 
+BEGIN;
 SET LOCAL lock_timeout = '15s';
 SET LOCAL statement_timeout = '60s';
 
@@ -100,3 +100,5 @@ SET description = 'GPS-tracked time logs for technician site visits — CANONICA
     data_notes = 'The dedup + correction-applied version is data_staging.stg_timer_activities_clean (a derivative rebuilt by rebuild_timer_clean()). Use this table for raw activity.',
     updated_at = now()
 WHERE schema_name = 'data_staging' AND table_name = 'stg_timer_activities' AND column_name IS NULL;
+
+COMMIT;

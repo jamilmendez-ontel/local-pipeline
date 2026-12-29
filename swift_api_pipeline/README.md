@@ -108,10 +108,9 @@ LIMIT 10;
 
 ## Notable transformation logic
 
-- `data_staging.backfill_asset_did()` — 3-pass matcher (asset_id →
-  asset_name → FA regex) that links timer + QA-form rows to the
-  canonical asset DID. Pass-0 restores from `qa_form_asset_did_lookup`
-  for QA forms (cumulative map; never loses mappings).
+- `data_staging.backfill_asset_did()` — links QA-form rows to the
+  canonical asset DID in two passes (asset path + name, then a name that is
+  unique). QA forms only since migration 306; the v1 timer table is frozen.
 - `data_staging.rebuild_timer_clean()` — builds the clean set (rejected
   duplicate-review entries excluded, removals applied, corrections applied,
   runaway duplicates dropped) in a session TEMP table and syncs only the

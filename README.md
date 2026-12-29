@@ -100,7 +100,8 @@ main.py
 ```
 
 **`backfill_asset_did()` fills QA forms only (migration 306).** The v1 timer extract was retired on
-2026-11-25, so `stg_timer_activities` is frozen and nothing writes to it. Keep the table: the
+2026-11-25, so `stg_timer_activities` is frozen and no scheduled job writes to it. Do not run
+`main.py --pipeline timer`, or `main.py` without `--pipeline`: both still load it. Keep the table: the
 OnStar Awards (`Ontel/accomplishment-report`, `lib/awards/liveReview.ts`) read its uncorrected
 start times. Do not remove the backfill step from `pipeline-asset-tasks` or `pipeline-timer`: a
 failure there stops the steps after it, and the same Python step fills `carrier_group` on

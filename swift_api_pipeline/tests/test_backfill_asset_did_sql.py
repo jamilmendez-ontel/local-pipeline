@@ -1,6 +1,6 @@
 """Contract tests for migration 306 (backfill_asset_did() fills QA forms only).
 
-stg_timer_activities is the frozen v1 timer copy: nothing may write to it. The QA half and the
+stg_timer_activities is the frozen v1 timer copy: this function may not write to it. The QA half and the
 result columns must stay exactly as migration 104 left them, because transform.py reads both.
 """
 import hashlib
@@ -17,6 +17,7 @@ def _read(name):
 
 FORWARD = _read("306_backfill_asset_did_qa_only.sql")
 ROLLBACK = _read("306_backfill_asset_did_qa_only_ROLLBACK.sql")
+MIGRATION_104 = _read("104_asset_did_combined_key_no_project_scope.sql")
 
 
 def _body(sql):
@@ -26,6 +27,10 @@ def _body(sql):
 def _qa_half(sql):
     body = _body(sql)
     return body[body.index("-- QA FORM: Pass A"):body.index("v_qa := v_qa + v_rows;", body.index("-- QA FORM: Pass B"))]
+
+
+def _qa_statements(sql):
+    return re.sub(r"\s+", " ", re.sub(r"--.*", "", _qa_half(sql))).strip()
 
 
 def _guard_md5(sql):
@@ -39,6 +44,13 @@ def test_function_does_not_touch_the_frozen_timer_table():
 
 def test_qa_half_is_unchanged():
     assert _qa_half(FORWARD) == _qa_half(ROLLBACK)
+    assert _qa_statements(FORWARD) == _qa_statements(MIGRATION_104)
+
+
+def test_each_file_runs_as_one_transaction():
+    for sql in (FORWARD, ROLLBACK):
+        statements = re.sub(r"--.*", "", sql).strip()
+        assert statements.startswith("BEGIN;") and statements.endswith("COMMIT;")
 
 
 def test_result_columns_are_unchanged():

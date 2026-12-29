@@ -306,7 +306,7 @@ def run_timer_pipeline_full(through_today: bool = False):
 
 
 def run_backfill():
-    """Run asset DID backfill on timer + QA form tables"""
+    """Run asset DID backfill on the QA form table"""
     from transform import backfill_asset_did
 
     logger.info(f"\n{'#'*60}")
@@ -595,7 +595,7 @@ def run_all_pipelines(send_email=True):
     result = _run_and_notify(run_assets_pipeline, "Assets Status", send_email=False)
     pipeline_results.append(result)
 
-    # Post-Phase 2: Backfill asset_did on timer + QA form from stg_assets
+    # Post-Phase 2: Backfill asset_did on QA form from stg_assets
     from transform import backfill_asset_did, refresh_analytics
 
     result = _run_and_notify(backfill_asset_did, "Asset DID Backfill", send_email=False)
