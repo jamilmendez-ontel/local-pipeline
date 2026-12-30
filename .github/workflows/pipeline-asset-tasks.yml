@@ -202,6 +202,28 @@ jobs:
         working-directory: ${{ env.PIPELINE_DIR }}
         run: python -u main.py --pipeline analytics --no-email
 
+      - name: Dispatch compliance-page-refresh (every load, cross-repo)
+        # Rebuilds the Invoice Compliance page in OnPoint from this load: after the nightly run
+        # (downstream=all) and again after the 6 PM PHT run (downstream=validator). It sends no
+        # email and no Chat. Non-fatal: a missed dispatch leaves the previous page up.
+        if: ${{ steps.resolve.outputs.project == '' && (steps.resolve.outputs.downstream == 'all' || steps.resolve.outputs.downstream == 'validator') && steps.resolve.outputs.stage != 'extract' }}
+        continue-on-error: true
+        run: |
+          if [ -z "${{ secrets.DATE_VALIDATOR_DISPATCH_PAT }}" ]; then
+            echo "WARN: DATE_VALIDATOR_DISPATCH_PAT not set - skipping cross-repo dispatch"
+            exit 0
+          fi
+          response=$(curl -sw '\n%{http_code}' -X POST \
+            -H "Authorization: Bearer ${{ secrets.DATE_VALIDATOR_DISPATCH_PAT }}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/jamilmendez-ontel/report-automation/dispatches" \
+            -d '{"event_type": "compliance-page-refresh", "client_payload": {"source": "gha-pipeline-asset-tasks"}}')
+          code=$(echo "$response" | tail -n1)
+          echo "Dispatched compliance-page-refresh -> HTTP $code"
+          if [ "$code" != "204" ]; then
+            echo "WARN: compliance page dispatch failed; check PAT has report-automation scope"
+          fi
+
       - name: Dispatch downstream workflows (asset-tasks-export, invoicing)
         if: ${{ steps.resolve.outputs.project == '' && steps.resolve.outputs.downstream == 'all' && steps.resolve.outputs.stage != 'extract' }}
         run: |
