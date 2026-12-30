@@ -1,5 +1,7 @@
 -- 307: move the frozen v1 raw timer table out of data_raw, as a trial before dropping it.
--- STATUS: NOT APPLIED.
+-- STATUS: APPLIED 2026-12-30 05:39 ET via MCP. VERIFIED: the old name is gone, legacy_raw has 2,788,588
+--   rows (max id 2807985), RLS still on, no rights for service_role, anon or authenticated on the schema,
+--   9 metadata rows moved, stg_timer_activities and stg_timer_activities_clean read normally.
 -- Rollback: 307_retire_raw_timer_activities_ROLLBACK.sql (moves it back; no data is changed either way)
 --
 -- Why: the v1 Swift timer extract was retired on 2026-11-25. Nothing we can find still reads
