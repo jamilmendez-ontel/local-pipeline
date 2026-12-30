@@ -65,7 +65,7 @@ The `.gs` files are the committed source. What is installed in Apps Script is a 
 ### 3.3 Watchers and audits
 | Workflow | Trigger | Alerts |
 |---|---|---|
-| `dispatch-cadence-watch.yml` | cron every 15 min, never by dispatch | Owner: no dispatch for 30 min (45 for OnPoint), a reminder every 6 h, and recovery |
+| `dispatch-cadence-watch.yml` | OntelDB pg_cron every 15 min (`dispatch-cadence-watch`); GitHub cron as backstop | Owner: no dispatch for 30 min (45 for OnPoint), a reminder every 6 h, and recovery |
 | `pipeline-health-watch.yml` | cron 18:00 | Owner, only with findings |
 | `schedule-feed-audit.yml` | dispatch every 15 min; cron hourly | Owner, plus a notice to the members who plan tasks |
 | `duplicate-asset-watch.yml` | dispatch, daily | Owner, only with findings |

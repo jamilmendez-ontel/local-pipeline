@@ -1,6 +1,6 @@
 # 05 · Backend Schema
 
-> **Owner:** Jamil Mendez · **Last reviewed:** 2026-12-30 (migration 306 and 307 lines; the rest 2026-12-14 against `main` @ `d41adba` and the live database)
+> **Owner:** Jamil Mendez · **Last reviewed:** 2026-12-30 (migration 306 to 308 lines; the rest 2026-12-14 against `main` @ `d41adba` and the live database)
 > **Rule:** every migration file must have a row in the ledger (§6). `node scripts/check-product-docs.mjs` fails otherwise.
 > The naming and layering standard is `DATABASE_ARCHITECTURE.md` in the Ontel projects workspace, not in this repo.
 
@@ -123,7 +123,7 @@ pg_cron jobs this repo depends on (UTC):
 | `sheet_feed_ts_build` | :55 hourly | TS feed for Google Sheets, skipped when unchanged |
 | `vacuum_stg_asset_tasks`, `vacuum_stg_assets` | 07:30, 07:45 | Table upkeep |
 | `my-timers-shift-reminder`, `my-timers-task-ranges` | every 5 min; 21:30 | Belong to My Timers |
-| `dispatch-cadence-watch` | every 15 min | **Off** until its token is stored (302) |
+| `dispatch-cadence-watch` | every 15 min | **Off** until 308 is applied; starts the dispatch cadence watcher (302, 308) |
 
 The database also runs jobs owned by other projects. They are not listed here.
 
@@ -452,8 +452,9 @@ Numbers 045, 269 and 270 were never used. 002, 008, 022, 104, 170, 177 and 217 e
 | 305 | `305_drmc_daily_report_days.sql` | One row per employee and day for DRMC without needing a Swift row (for days from 2027-01-01) |
 | 306 | `306_backfill_asset_did_qa_only.sql` | `backfill_asset_did()` stops updating the frozen v1 timer table |
 | 307 | `307_retire_raw_timer_activities.sql` | Move the frozen `raw_timer_activities` to `legacy_raw` as a trial before the drop (applied 2026-12-30) |
+| 308 | `308_dispatch_cadence_watch_repository_dispatch.sql` | The cadence watcher's pg_cron job sends `repository_dispatch`, which the stored token may do, and marks its runs `(pg_cron)` |
 
-Rows 302 and 303 were applied to the database from pull requests #145 and #146; their files reach `main` when those merge.
+Row 302 was applied to the database from pull request #145; its file reaches `main` when that merges.
 
 ## 7. Known schema debts
 - The schema cannot be rebuilt from `migrations/` alone: `ref_employees`, `stg_daily_reports` and others were created outside it.

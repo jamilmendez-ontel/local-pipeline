@@ -1,14 +1,20 @@
 # swift_api_pipeline/test_dispatch_cadence_watcher.py
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
+import dispatch_cadence_watcher as watcher
 from dispatch_cadence_watcher import (
     ANY_DISPATCH,
+    CHECK_TITLE_MARKERS,
     CHECKS,
+    OWN_WORKFLOW,
+    WATCHER_TRIGGER,
     build_email,
     decide,
     evaluate,
     load_state,
+    newest_matching,
     parse_ts,
     save_state,
 )
@@ -95,7 +101,25 @@ def test_opr_missing_runs_is_a_breach():
     assert evaluate(with_opr(None), NOW)[1] == [OPR]
 
 
-def test_non_default_threshold_applies_to_every_check():
+def test_opr_keeps_its_floor_at_a_lower_manual_threshold():
+    # threshold_min=10 tightens the heartbeats, not OnPoint's normal 15-35 min gaps.
+    assert evaluate(with_opr(35), NOW, threshold_min=10)[1] == []
+    assert evaluate(with_opr(46), NOW, threshold_min=10)[1] == [OPR]
+    # A higher manual threshold still raises it.
+    assert evaluate(with_opr(50), NOW, threshold_min=60)[1] == []
+    assert evaluate(with_opr(61), NOW, threshold_min=60)[1] == [OPR]
+
+
+def test_opr_runbook_only_when_opr_is_breached():
+    nw = with_opr(2, base=(2, 31, 2))
+    ages, breaches = evaluate(nw, NOW)
+    assert breaches == [DR]
+    body = build_email("alert", ages, nw, breaches, NOW)[1]
+    assert "ONPOINT_LAST_DISPATCH_MS" not in body
+    assert "Rotation map" in body
+
+
+def test_zero_threshold_applies_to_every_check():
     # threshold_min=0 is the workflow's "exercise the email path" input.
     assert evaluate(with_opr(1), NOW, threshold_min=0)[1] == sorted([ANY_DISPATCH, DR, UP, OPR])
     # Heartbeats keep their 30 min at the default.
@@ -110,6 +134,104 @@ def test_opr_alert_email_names_its_threshold_and_runbook():
     assert f"{OPR} (45 min)" in body
     assert f"[BREACHED] {OPR}: newest run 68 minutes ago" in body
     assert "ONPOINT_LAST_DISPATCH_MS" in body
+
+
+# --- Watcher trigger (pg_cron, migration 302) ------------------------------
+
+def test_watcher_trigger_is_its_own_workflow():
+    assert CHECKS[WATCHER_TRIGGER] == "dispatch-cadence-watch.yml"
+
+
+def test_any_dispatch_ignores_the_watchers_own_runs():
+    # pg_cron starts the watcher by repository_dispatch too. Counted, those runs would keep
+    # "any dispatch" green through a full Apps Script outage.
+    own = {"path": ".github/workflows/dispatch-cadence-watch.yml",
+           "display_title": "Watch: Dispatch Cadence (pg_cron)", "created_at": "2026-10-26T11:59:00Z"}
+    other = {"path": ".github/workflows/pipeline-priorities.yml",
+             "display_title": "x", "created_at": "2026-10-26T10:00:00Z"}
+    ten = datetime(2026, 10, 26, 10, 0, tzinfo=timezone.utc)
+    assert newest_matching([own, other], exclude_workflow=OWN_WORKFLOW) == ten
+    assert newest_matching([own], exclude_workflow=OWN_WORKFLOW) is None  # none left = breached
+    assert newest_matching([own, other], "(pg_cron)") == datetime(2026, 10, 26, 11, 59, tzinfo=timezone.utc)
+
+
+def test_api_queries(monkeypatch):
+    # The all-workflows query looks past the watcher's own runs; one workflow's query does not need to.
+    urls = []
+
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return json.dumps({"workflow_runs": [
+            {"path": ".github/workflows/dispatch-cadence-watch.yml", "display_title": "(pg_cron)",
+             "created_at": "2026-10-26T11:59:00Z"},
+            {"path": ".github/workflows/x.yml", "display_title": "x",
+             "created_at": "2026-10-26T10:00:00Z"}]}).encode()
+
+    monkeypatch.setattr(watcher.urllib.request, "urlopen",
+                        lambda req, timeout: urls.append(req.full_url) or Resp())
+    assert watcher.newest_dispatch_run("o/r", None, "t").hour == 10
+    assert watcher.newest_dispatch_run("o/r", OWN_WORKFLOW, "t", "(pg_cron)").hour == 11
+    assert all("event=repository_dispatch" in u for u in urls)
+    assert "/actions/runs?" in urls[0] and "per_page=30" in urls[0]
+    assert "/workflows/dispatch-cadence-watch.yml/runs?" in urls[1]
+
+
+def test_workflow_and_cron_job_agree():
+    root = Path(__file__).resolve().parent
+    wf = (root.parent / ".github" / "workflows" / OWN_WORKFLOW).read_text(encoding="utf-8")
+    sql = (root / "migrations" / "308_dispatch_cadence_watch_repository_dispatch.sql").read_text(encoding="utf-8")
+    assert "types: [dispatch-cadence-watch]" in wf
+    assert "github.event.client_payload.source" in wf
+    assert '"event_type":"dispatch-cadence-watch"' in sql and '"source":"pg_cron"' in sql
+    assert "local-pipeline/dispatches'" in sql
+
+
+def test_dead_watcher_trigger_is_reported_with_its_runbook():
+    nw = newest(2, 2, 2)
+    nw[WATCHER_TRIGGER] = NOW - timedelta(minutes=45)
+    assert evaluate(nw, NOW)[1] == []
+    nw[WATCHER_TRIGGER] = NOW - timedelta(minutes=46)
+    ages, breaches = evaluate(nw, NOW)
+    assert breaches == [WATCHER_TRIGGER]
+    body = build_email("alert", ages, nw, breaches, NOW)[1]
+    assert "If Watcher trigger (pg_cron) is breached" in body
+    assert "OntelDB Vault secret github_cadence_watch_token" in body  # rotation map
+    assert "ONPOINT_LAST_DISPATCH_MS" not in body
+
+
+def test_trigger_only_breach_does_not_blame_the_apps_script_pat():
+    nw = newest(2, 2, 2)
+    nw[WATCHER_TRIGGER] = NOW - timedelta(minutes=90)
+    ages, breaches = evaluate(nw, NOW)
+    subject, body = build_email("alert", ages, nw, breaches, NOW)
+    assert subject == "Dispatch cadence: watcher trigger (pg_cron) STOPPED"
+    assert "No repository_dispatch run" not in body
+    assert "Most likely cause: the GitHub PAT in the Apps Script" not in body
+    assert "has not started this watcher within 45 min" in body
+
+
+def test_dispatch_and_trigger_breach_names_both():
+    nw = newest(40, 40, 40)
+    nw[WATCHER_TRIGGER] = NOW - timedelta(minutes=90)
+    ages, breaches = evaluate(nw, NOW)
+    subject, body = build_email("alert", ages, nw, breaches, NOW)
+    assert "repository_dispatch runs STOPPED" in subject
+    assert "No repository_dispatch run" in body
+    assert "Watcher trigger (pg_cron) (45 min)" not in body.split("\n")[1]
+    assert "pg_cron trigger of this watcher has stopped too" in body
+    assert "Most likely cause: the GitHub PAT in the Apps Script" in body
+
+
+def test_manual_runs_do_not_count_for_the_trigger():
+    assert CHECK_TITLE_MARKERS == {WATCHER_TRIGGER: "(pg_cron)"}
+    runs = [
+        {"display_title": "Watch: Dispatch Cadence (manual)", "created_at": "2026-10-26T11:59:00Z"},
+        {"display_title": "Watch: Dispatch Cadence (pg_cron)", "created_at": "2026-10-26T11:10:00Z"},
+    ]
+    assert newest_matching(runs, "(pg_cron)") == datetime(2026, 10, 26, 11, 10, tzinfo=timezone.utc)
+    assert newest_matching(runs) == datetime(2026, 10, 26, 11, 59, tzinfo=timezone.utc)
+    assert newest_matching(runs[:1], "(pg_cron)") is None
 
 
 # --- decide (no email storm) -----------------------------------------------

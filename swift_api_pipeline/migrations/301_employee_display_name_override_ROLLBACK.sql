@@ -1,5 +1,22 @@
 -- Rollback for migration 301: restore the pre-301 view bodies, then drop the table.
 BEGIN;
+-- Guard: stop if either view is neither its pre-301 nor its 301 body, so a re-run cannot silently
+-- undo a later change. If it fires, regenerate this file from the live bodies.
+DO $guard$
+DECLARE
+    v_appr text := md5(pg_get_viewdef('analytics.v_daily_report_approvals'::regclass));
+    v_dir  text := md5(pg_get_viewdef('analytics.v_employee_directory'::regclass));
+BEGIN
+    IF v_appr NOT IN ('2ea0665a0e14216a65d69967e707ab4a',   -- pre-301
+                      'eeff0be3645dacba2bee054915e08af5') THEN -- 301
+        RAISE EXCEPTION '301 guard: analytics.v_daily_report_approvals changed since 301 (md5 %)', v_appr;
+    END IF;
+    IF v_dir NOT IN ('1e1aa39c8653be876a7d7b96727f670c',   -- pre-301
+                     '84844c5f82891a28975307c8400d3837') THEN -- 301
+        RAISE EXCEPTION '301 guard: analytics.v_employee_directory changed since 301 (md5 %)', v_dir;
+    END IF;
+END
+$guard$;
 CREATE OR REPLACE VIEW analytics.v_daily_report_approvals AS
  SELECT b.emp_id,
     b.employee_name,
