@@ -40,7 +40,6 @@ PIPELINE_NAMES = {
     "targeted_task_requirements": "Targeted Task Requirements",
     "forms": "QA Forms",
     "invoicing": "Invoicing Form",
-    "timer": "Timer Activities",
     "aging": "AR Aging",
     "sales": "Sales Detail",
     "backfill": "Asset DID Backfill",
@@ -265,43 +264,6 @@ def run_invoicing_pipeline():
     # pricing/lines immediately after an invoicing reload.
     refresh_quote_mvs()
 
-    return True
-
-
-def run_timer_pipeline_full(through_today: bool = False):
-    """Run timer extraction + transformation (append mode).
-
-    through_today=True ends the pull at today ET instead of yesterday. It was used by
-    the run in front of the Timer Entries email (pipeline-timer-emails.yml, retired
-    2026-11-05); no workflow passes it now, it stays for a manual run. One extract + transform per month bucket; there are
-    two only on the 1st of the month with through_today.
-    """
-    from extract_timer import run_timer_pipeline, calculate_date_ranges
-    from transform import run_timer_transform
-
-    logger.info(f"\n{'#'*60}")
-    logger.info("# TIMER ACTIVITIES PIPELINE" + (" (through today ET)" if through_today else ""))
-    logger.info(f"{'#'*60}")
-
-    run_ids, carried = [], []
-    for start_date, end_date in calculate_date_ranges(through_today=through_today):
-        run_id = run_timer_pipeline(start_date=start_date, end_date=end_date)
-        run_ids.append(str(run_id))
-        carried += run_timer_transform(run_id) or []
-
-    # A whole project missing from this run (extraction failure; the extractor
-    # records 0 rows and still marks the run success) is abnormal: red email.
-    # Individual members carried forward (resignations) stay a WARNING in the log.
-    absent = sorted({c["project"] or c["project_did"] for c in carried if c.get("project_absent")})
-    if absent:
-        rows = sum(c["rows"] for c in carried if c.get("project_absent"))
-        return PipelineOutcome(
-            run_id=run_ids[-1],
-            abnormal_projects=absent,
-            detail=(f"Timer extract returned no rows for {', '.join(absent)} although earlier "
-                    f"runs of the month had them; {rows:,} rows carried forward from raw. "
-                    f"Check the Swift API / extraction log."),
-        )
     return True
 
 
@@ -541,7 +503,7 @@ def run_all_pipelines(send_email=True):
     """Run all pipelines with individual email notifications per pipeline.
 
     Phase 1: Orgs/Projects (sequential, must run first).
-    Phase 2: Asset Tasks, User Priorities, QA Forms, Timer (parallel).
+    Phase 2: Asset Tasks, User Priorities, QA Forms (parallel).
     Post-Phase 2: Asset DID Backfill, Analytics MV Refresh (sequential).
     """
     logger.info(f"\n{'='*60}")
@@ -561,10 +523,6 @@ def run_all_pipelines(send_email=True):
         time.sleep(10)  # Let asset tasks establish first
         return run_forms_pipeline()
 
-    def staggered_timer():
-        time.sleep(5)  # Small delay for timer (lightest pipeline)
-        return run_timer_pipeline_full()
-
     # Logger name prefixes for each parallel pipeline — used to filter
     # cross-contamination in email log attachments.  Thread-ID filtering
     # catches shared loggers (base, retry, db, transform) from the main
@@ -574,10 +532,9 @@ def run_all_pipelines(send_email=True):
         ("Asset Tasks", run_asset_tasks_pipeline, ["pipeline.asset_tasks"]),
         ("User Priorities", run_user_priorities_pipeline, ["pipeline.user_priorities"]),
         ("QA Forms", staggered_forms, ["pipeline.forms"]),
-        ("Timer Activities", staggered_timer, ["pipeline.timer"]),
     ]
 
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    with ThreadPoolExecutor(max_workers=3) as executor:
         futures = {
             executor.submit(
                 _run_and_notify, func, name, send_email,
@@ -630,7 +587,6 @@ def run_all_extractions(send_email=True):
     from pipeline import run_orgs_projects_extract, run_user_priorities_extract
     from extract_asset_tasks import run_asset_task_pipeline
     from extract_forms import run_forms_pipeline as extract_forms
-    from extract_timer import run_timer_pipeline
 
     overall_start = datetime.now(timezone.utc)
     pipeline_results = []
@@ -649,7 +605,6 @@ def run_all_extractions(send_email=True):
             ("User Priorities", run_user_priorities_extract),
             ("Asset Tasks", run_asset_task_pipeline),
             ("QA Forms", extract_forms),
-            ("Timer Activities", run_timer_pipeline),
         ]
 
         for name, func in extraction_steps:
@@ -714,7 +669,7 @@ def run_all_transformations(send_email=True):
     from transform import (
         run_orgs_projects_transform, run_user_priorities_transform,
         run_assets_transform, run_asset_tasks_transform,
-        run_qa_forms_transform, run_timer_transform,
+        run_qa_forms_transform,
         backfill_asset_did, refresh_analytics
     )
 
@@ -736,7 +691,6 @@ def run_all_transformations(send_email=True):
             ("Assets", run_assets_transform),
             ("Asset Tasks", run_asset_tasks_transform),
             ("QA Forms", run_qa_forms_transform),
-            ("Timer Activities", run_timer_transform),
             ("Asset DID Backfill", backfill_asset_did),
             ("Analytics MV Refresh", refresh_analytics),
         ]
@@ -808,7 +762,6 @@ Examples:
   python main.py --pipeline asset_tasks         # Run asset_tasks pipeline only
   python main.py --pipeline asset_tasks --project TS16  # Recover single project
   python main.py --pipeline forms               # Run QA forms pipeline only
-  python main.py --pipeline timer               # Run timer pipeline only
   python main.py --pipeline aging               # Run AR aging pipeline only (Gmail)
   python main.py --pipeline sales               # Run sales detail pipeline only (Gmail)
   python main.py --pipeline backfill            # Run asset DID backfill only
@@ -831,7 +784,7 @@ Examples:
     group.add_argument(
         "--pipeline",
         type=str,
-        choices=["orgs", "user_priorities", "asset_tasks", "asset_tasks_extract", "asset_tasks_transform", "targeted_asset_tasks", "targeted_task_requirements", "forms", "invoicing", "timer", "aging", "sales", "backfill", "analytics", "assets"],
+        choices=["orgs", "user_priorities", "asset_tasks", "asset_tasks_extract", "asset_tasks_transform", "targeted_asset_tasks", "targeted_task_requirements", "forms", "invoicing", "aging", "sales", "backfill", "analytics", "assets"],
         help="Run a specific pipeline (extract + transform)"
     )
 
@@ -853,21 +806,12 @@ Examples:
         help="Recover a single project (use with --pipeline asset_tasks only). E.g. --project TS16"
     )
 
-    parser.add_argument(
-        "--through-today",
-        action="store_true",
-        help="Timer only: end the pull at today ET instead of yesterday. Used by the run "
-             "in front of the Timer Entries email, whose shift day reaches 18:00 ET today."
-    )
-
     args = parser.parse_args()
     send_email = not args.no_email
     email_on_success = not args.email_on_failure_only
 
     if args.project and args.pipeline != "asset_tasks":
         parser.error("--project can only be used with --pipeline asset_tasks")
-    if args.through_today and args.pipeline != "timer":
-        parser.error("--through-today can only be used with --pipeline timer")
 
     # Map pipeline names to functions
     pipeline_funcs = {
@@ -880,7 +824,6 @@ Examples:
         "targeted_task_requirements": run_targeted_task_requirements_pipeline_wrapper,
         "forms": run_forms_pipeline,
         "invoicing": run_invoicing_pipeline,
-        "timer": run_timer_pipeline_full,
         "aging": run_aging_pipeline_full,
         "sales": run_sales_pipeline_full,
         "backfill": run_backfill,
@@ -896,8 +839,6 @@ Examples:
         elif args.pipeline:
             if args.pipeline == "asset_tasks" and args.project:
                 func = lambda: run_asset_tasks_pipeline(project_filter=args.project)
-            elif args.pipeline == "timer" and args.through_today:
-                func = lambda: run_timer_pipeline_full(through_today=True)
             else:
                 func = pipeline_funcs[args.pipeline]
             name = PIPELINE_NAMES[args.pipeline]

@@ -25,6 +25,7 @@
 | Row level security on the remaining tables (#149, migration 304) | Applied; file in the PR | One approval |
 | Shift rule for US daylight saving (#146, migration 303) | Applied; approved | Merge |
 | Reliable trigger for the cadence watcher (#145, migration 302) | Applied, switched off | Owner stores the token, then activate, then merge |
+| Drop the v1 raw timer table (migration 307, 2026-12-30) | Archived and checked; migration in the PR, not applied | Apply, check the logs weekly for readers, drop not before 2027-02-03 |
 | Incremental asset tasks | Shadow, compared nightly | Plan the switch of every reader |
 
 ## 3. Waiting on a decision

@@ -85,8 +85,7 @@ main.py
 │   ├── extract_asset_tasks.py → raw_asset_tasks (6 workers, COPY)
 │   │   └── transform.py → stg_assets (RPC), stg_asset_tasks (server-side SQL)
 │   ├── pipeline.py:user_priorities → raw_user_priorities → stg_user_priorities
-│   ├── extract_forms.py → raw_form_qa_ts13..ts19 (dynamic, `reference.ref_qa_forms`) → stg_qa_form
-│   └── extract_timer.py → raw_timer_activities → stg_timer_activities (mv_project_summary; no longer feeds the clean table)
+│   └── extract_forms.py → raw_form_qa_ts13..ts19 (dynamic, `reference.ref_qa_forms`) → stg_qa_form
 │   (pg_cron, migration 285) app_my_timers.entries_layout → refresh_timer_entries_clean() → stg_timer_entries_clean
 │       └── (pg_cron :35, migration 288) rebuild_timer_clean() → stg_timer_activities_clean (rows since 2025-09-01 PHT)
 │
@@ -100,12 +99,18 @@ main.py
 ```
 
 **`backfill_asset_did()` fills QA forms only (migration 306).** The v1 timer extract was retired on
-2026-11-25, so `stg_timer_activities` is frozen and no scheduled job writes to it. Do not run
-`main.py --pipeline timer`, or `main.py` without `--pipeline`: both still load it. Keep the table: the
+2026-11-25 and its code is removed, so `stg_timer_activities` is frozen. Keep the table: the
 OnStar Awards (`Ontel/accomplishment-report`, `lib/awards/liveReview.ts`) read its uncorrected
 start times. Do not remove the backfill step from `pipeline-asset-tasks` or `pipeline-timer`: a
 failure there stops the steps after it, and the same Python step fills `carrier_group` on
 `stg_assets`. Timer rows get their `asset_did` from My Timers through `rebuild_timer_clean()`.
+
+**`data_raw.raw_timer_activities` is on its way out (migration 307).** The migration moves it to
+`legacy_raw`, which no application role can use, so a reader we do not know about fails and can be found:
+look for `raw_timer_activities` with `does not exist` in the Postgres logs and 404s on
+`/rest/v1/raw_timer_activities` in the API logs at least every 7 days. Move such a reader to
+`stg_timer_entries_clean`; if it cannot move at once, run the rollback file. The drop is a separate
+migration, not before 2027-02-03. A verified full export was made on 2026-12-30.
 
 **The Timer Activity Entries email (2026-11-04) and the old Timer Correction /
 Removal forms (2026-11-05) are RETIRED.** My Timers (https://ontel-my-timers.vercel.app)
@@ -117,9 +122,7 @@ Apps Script files (`scripts/timer_correction_trigger.gs`, `timer_removal_trigger
 `timer_duplicate_resolve_trigger.gs`), the `timer_emails_first` / `timer_emails_second`
 jobs in `scripts/pipeline_trigger.gs`, and the one-off audit scripts that built form
 links. The `app_timer.*` tables those modes wrote stay in the database (code-only
-removal). Side effect: the v1 Swift timer extract (`stg_timer_activities`, read only by
-`analytics.mv_project_summary` and `analytics.v_timer_activities`) now runs once a day,
-~1:15 AM ET, instead of three times.
+removal).
 
 **Since migration 288 (2026-11-04) the reports read My Timers' answer.**
 `rebuild_timer_clean()` no longer builds `stg_timer_activities_clean` from the raw extract
@@ -395,7 +398,7 @@ published).
 | `config.py` | Configuration loader (Swift creds, DB, logging) |
 | `db.py` | asyncpg pool with sync bridge (background event loop thread). Retries 3× on transient DNS blips. |
 | `base_extractor.py` | Shared base for extractors (Swift auth, pipeline_runs tracking). Swift login retries 5xx/429/network errors with 15/30/60/120s backoff (5 attempts, 60s timeout); a 4xx fails fast; after a failed login the rest of the run fails at once (circuit breaker), and a 401 herd re-logs in once (since 2026-10-14, #104). |
-| `transform.py` | All transformation logic (raw → staging), server-side SQL. Timer transform (since 2026-09-15, #73): after the month-bucket reload, (project, member) pairs present in an earlier run of the bucket but absent from this run are carried forward from the latest earlier raw run that had them (Swift drops deactivated/resigned members from its report; the reload used to erase their month-to-date). Carried members are named in a WARNING in the pipeline email's log; a whole project missing from the run (extraction failure) is carried forward too and turns the nightly email red (ABNORMAL ROW COUNT). The 2026 losses (17 member-months) were restored from raw by a one-off local script on 2026-09-15 (see WORK_LOG). |
+| `transform.py` | All transformation logic (raw → staging), server-side SQL. |
 | `pipeline_notifier.py` | Email notifications via Gmail API |
 | `pipeline.py` | Orgs/projects and user_priorities extraction |
 | `gmail_client.py` | Gmail API authentication |
@@ -415,7 +418,6 @@ python main.py
 # Single pipeline
 python main.py --pipeline asset_tasks
 python main.py --pipeline forms
-python main.py --pipeline timer
 python main.py --pipeline orgs
 python main.py --pipeline user_priorities
 python main.py --pipeline targeted_asset_tasks   # OIR-scoped

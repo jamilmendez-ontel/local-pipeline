@@ -44,7 +44,7 @@ flowchart LR
 | `scripts/` | Apps Script sources, pasted whole into their projects |
 | `scripts-reference/` | Excel exports and Drive uploads used by the workflows |
 
-`main.py` without arguments still runs an old full sequence, including the retired v1 timer extract. No workflow uses it.
+`main.py` without arguments still runs an old full sequence. No workflow uses it. The retired v1 timer extract is no longer part of it.
 
 ## 4. Authentication and authorization
 | Concern | Implementation |
