@@ -105,7 +105,7 @@ start times. Do not remove the backfill step from `pipeline-asset-tasks` or `pip
 failure there stops the steps after it, and the same Python step fills `carrier_group` on
 `stg_assets`. Timer rows get their `asset_did` from My Timers through `rebuild_timer_clean()`.
 
-**`data_raw.raw_timer_activities` is on its way out (migration 307).** The migration moves it to
+**`data_raw.raw_timer_activities` is on its way out (migration 307).** On 2026-12-30 it moved to
 `legacy_raw`, which no application role can use, so a reader we do not know about fails and can be found:
 look for `raw_timer_activities` with `does not exist` in the Postgres logs and 404s on
 `/rest/v1/raw_timer_activities` in the API logs at least every 7 days. Move such a reader to

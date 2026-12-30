@@ -25,7 +25,7 @@
 | Row level security on the remaining tables (#149, migration 304) | Applied; file in the PR | One approval |
 | Shift rule for US daylight saving (#146, migration 303) | Applied; approved | Merge |
 | Reliable trigger for the cadence watcher (#145, migration 302) | Applied, switched off | Owner stores the token, then activate, then merge |
-| Drop the v1 raw timer table (migration 307, 2026-12-30) | Archived and checked; migration in the PR, not applied | Apply, check the logs weekly for readers, drop not before 2027-02-03 |
+| Drop the v1 raw timer table (migration 307, 2026-12-30) | Archived and checked; moved to `legacy_raw` on 2026-12-30 | Check the logs at least every 7 days for readers, drop not before 2027-02-03 |
 | Incremental asset tasks | Shadow, compared nightly | Plan the switch of every reader |
 | Start the Invoice Compliance page job after each full load (2026-12-30) | In the PR; the job itself is in `report-automation` | One approval; merge after the `report-automation` side |
 
