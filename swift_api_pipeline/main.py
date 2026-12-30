@@ -503,7 +503,7 @@ def run_all_pipelines(send_email=True):
     """Run all pipelines with individual email notifications per pipeline.
 
     Phase 1: Orgs/Projects (sequential, must run first).
-    Phase 2: Asset Tasks, User Priorities, QA Forms, Timer (parallel).
+    Phase 2: Asset Tasks, User Priorities, QA Forms (parallel).
     Post-Phase 2: Asset DID Backfill, Analytics MV Refresh (sequential).
     """
     logger.info(f"\n{'='*60}")

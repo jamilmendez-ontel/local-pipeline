@@ -15,6 +15,7 @@ UPDATE agent.schema_metadata
 UPDATE agent.schema_metadata
    SET description = 'Raw API response JSONB for timer activities extraction',
        business_context = 'Pipeline internal. Stores raw API response before transform to staging.',
+       data_notes = NULL,
        updated_at = now()
  WHERE schema_name = 'data_raw' AND table_name = 'raw_timer_activities' AND column_name IS NULL;
 

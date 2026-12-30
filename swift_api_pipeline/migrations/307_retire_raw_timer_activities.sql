@@ -10,7 +10,8 @@
 -- data_staging.stg_timer_entries_clean before anything is deleted.
 --
 -- What:
---  * Schema legacy_raw: retired raw tables waiting to be dropped. postgres only, not in the API.
+--  * Schema legacy_raw: retired raw tables waiting to be dropped. No application role can use it and it
+--    is not in the API (postgres and Supabase's own admin and read-only roles still can).
 --  * data_raw.raw_timer_activities -> legacy_raw.raw_timer_activities. Indexes, constraint, sequence,
 --    rows and RLS move with it. SET SCHEMA changes the catalog only; nothing is rewritten.
 --  * service_role loses its rights on the table.
@@ -22,7 +23,7 @@
 -- Verify after apply: to_regclass('data_raw.raw_timer_activities') is null and
 -- legacy_raw.raw_timer_activities has 2,788,588 rows.
 -- Then look for readers at least every 7 days (that is how far back the logs go):
---   postgres_logs: relation "data_raw.raw_timer_activities" does not exist
+--   postgres_logs: raw_timer_activities together with "does not exist" (with or without data_raw.)
 --   edge_logs:     /rest/v1/raw_timer_activities with status 404
 -- Drop the table in its own migration, not before 2027-02-03 (covers two month-ends).
 
@@ -64,6 +65,7 @@ UPDATE agent.schema_metadata
 UPDATE agent.schema_metadata
    SET description = 'RETIRED raw v1 Swift timer downloads (2026-02-11 to 2026-11-25). Do not use.',
        business_context = 'Waiting to be dropped, see migration 307. Timer data is in data_staging.stg_timer_entries_clean.',
+       data_notes = 'Owner: data team. Grain: one row per timer per extract run, so timers repeat. PII: names and emails. Retention: drop not before 2027-02-03.',
        updated_at = now()
  WHERE schema_name = 'legacy_raw' AND table_name = 'raw_timer_activities' AND column_name IS NULL;
 

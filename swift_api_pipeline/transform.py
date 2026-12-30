@@ -819,13 +819,6 @@ def transform_asset_tasks(db, run_id: str):
           f"{row['raw_rows']:,} raw rows, {dups:,} duplicate task_did rows collapsed")
     return total
 
-def extract_project_number(project_name: str) -> int:
-    """Extract project number from project name like 'TECH-OPS: TS13'"""
-    if not project_name:
-        return None
-    match = re.search(r'TS(\d+)', project_name)
-    return int(match.group(1)) if match else None
-
 
 def transform_qa_forms(db, run_id: str):
     """Transform raw QA form tables to stg_qa_form using server-side SQL.

@@ -106,8 +106,8 @@ failure there stops the steps after it, and the same Python step fills `carrier_
 `stg_assets`. Timer rows get their `asset_did` from My Timers through `rebuild_timer_clean()`.
 
 **`data_raw.raw_timer_activities` is on its way out (migration 307).** The migration moves it to
-`legacy_raw`, which only `postgres` can use, so a reader we do not know about fails and can be found:
-look for `relation "data_raw.raw_timer_activities" does not exist` in the Postgres logs and 404s on
+`legacy_raw`, which no application role can use, so a reader we do not know about fails and can be found:
+look for `raw_timer_activities` with `does not exist` in the Postgres logs and 404s on
 `/rest/v1/raw_timer_activities` in the API logs at least every 7 days. Move such a reader to
 `stg_timer_entries_clean`; if it cannot move at once, run the rollback file. The drop is a separate
 migration, not before 2027-02-03. A verified full export was made on 2026-12-30.
@@ -398,7 +398,7 @@ published).
 | `config.py` | Configuration loader (Swift creds, DB, logging) |
 | `db.py` | asyncpg pool with sync bridge (background event loop thread). Retries 3× on transient DNS blips. |
 | `base_extractor.py` | Shared base for extractors (Swift auth, pipeline_runs tracking). Swift login retries 5xx/429/network errors with 15/30/60/120s backoff (5 attempts, 60s timeout); a 4xx fails fast; after a failed login the rest of the run fails at once (circuit breaker), and a 401 herd re-logs in once (since 2026-10-14, #104). |
-| `transform.py` | All transformation logic (raw → staging), server-side SQL. Timer transform (since 2026-09-15, #73): after the month-bucket reload, (project, member) pairs present in an earlier run of the bucket but absent from this run are carried forward from the latest earlier raw run that had them (Swift drops deactivated/resigned members from its report; the reload used to erase their month-to-date). Carried members are named in a WARNING in the pipeline email's log; a whole project missing from the run (extraction failure) is carried forward too and turns the nightly email red (ABNORMAL ROW COUNT). The 2026 losses (17 member-months) were restored from raw by a one-off local script on 2026-09-15 (see WORK_LOG). |
+| `transform.py` | All transformation logic (raw → staging), server-side SQL. |
 | `pipeline_notifier.py` | Email notifications via Gmail API |
 | `pipeline.py` | Orgs/projects and user_priorities extraction |
 | `gmail_client.py` | Gmail API authentication |

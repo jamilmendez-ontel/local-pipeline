@@ -15,7 +15,7 @@ SQL migrations, and per-pipeline orchestration. See the
 | `transform.py` | Raw → staging transformations |
 | `pipeline_notifier.py` | Email notifications via Gmail API |
 | `pipeline.py` | Orgs/projects + user_priorities extraction |
-| `extract_*.py` | Per-pipeline extractors (asset_tasks, forms, timer, etc.) |
+| `extract_*.py` | Per-pipeline extractors (asset_tasks, forms, etc.) |
 | `gmail_client.py` / `calendar_client.py` / `sheets_client.py` | Google API auth |
 | `migrations/` | Numbered SQL migrations (000+) |
 | `daily_reports_export/` | Schema metadata exports for DARA |
@@ -61,7 +61,6 @@ python main.py
 # Single pipeline
 python main.py --pipeline asset_tasks
 python main.py --pipeline forms
-python main.py --pipeline timer
 python main.py --pipeline orgs
 python main.py --pipeline user_priorities
 python main.py --pipeline targeted_asset_tasks
@@ -85,7 +84,7 @@ data_raw ─► data_staging ─► analytics
 (JSONB)    (normalized)    (views + MVs)
 ```
 
-The big pipelines (`asset_tasks`, `forms`, `timer`) keep their raw JSONB
+The big pipelines (`asset_tasks`, `forms`) keep their raw JSONB
 in `data_raw.*` for replay/audit. The lighter targeted pipelines
 (`targeted_asset_tasks`, `targeted_task_requirements`) skip the raw
 layer and write directly to `data_staging.*` — the responses are small

@@ -39,7 +39,7 @@ Gmail API ──────┘    │  (JSONB)     │    │ (parsed)      │
 ### Pipeline Phases (main.py)
 
 1. **Phase 1 (Sequential):** Organizations & Projects — reference data, must run first
-2. **Phase 2 (Parallel, 4 workers):** Asset Tasks, User Priorities, QA Forms, Timer Activities
+2. **Phase 2 (Parallel, 3 workers):** Asset Tasks, User Priorities, QA Forms
 3. **Post-Phase 2 (Sequential):** Asset DID Backfill → Analytics MV Refresh
 
 ### Separate Pipelines (not part of main)
@@ -51,7 +51,10 @@ Gmail API ──────┘    │  (JSONB)     │    │ (parsed)      │
 
 ---
 
-## 2. Timer Activities Pipeline
+## 2. Timer Activities Pipeline (retired)
+
+> Retired 2026-11-25; the code was removed with migration 307. This section is kept as history and to
+> explain the frozen `stg_timer_activities`. Live timers come from My Timers, see the root README.
 
 ### Source
 
@@ -600,7 +603,7 @@ For Jan-Dec 2025, the staging table contains **clean durations** (corrections al
 
 | Pipeline | Dedup Method | Key |
 |----------|-------------|-----|
-| Timer Activities | Monthly delete-reload + duplicate review system | `(project_did, user_email, start_time)` for monthly; `(project_did, user_email, start_time, site_name, site_id, task)` for duplicates |
+| Timer Activities (retired 2026-11-25) | Monthly delete-reload + duplicate review system | `(project_did, user_email, start_time)` for monthly; `(project_did, user_email, start_time, site_name, site_id, task)` for duplicates |
 | Asset Tasks | Run-based replacement | One run replaces previous entirely |
 | QA Forms | Full refresh | TRUNCATE + INSERT each run |
 | Organizations/Projects | ON CONFLICT upsert | org_did / project_did |
