@@ -8,7 +8,9 @@ pg_cron, MV freshness and row counts, never whether dispatches still arrive.
 
 What it checks (GitHub REST API, built-in GITHUB_TOKEN with actions: read, so
 the check itself never depends on the PAT it is watching):
-  1. any_dispatch: the newest repository_dispatch run of ANY workflow here.
+  1. any_dispatch: the newest repository_dispatch run of ANY other workflow here.
+     This watcher's own runs are left out: pg_cron starts it the same way, so
+     counting them would keep this check green through a full outage.
   2. One heartbeat per Apps Script project that fires every 5 minutes, so a
      token that dies in only one project is caught too:
        - Pipeline: Daily Reports (Rolling)  <- ontel account, daily_reports_trigger.gs
@@ -16,9 +18,9 @@ the check itself never depends on the PAT it is watching):
   3. OnPoint Daily Reports (DRMC feed): dispatched about every 15 minutes by
      the same daily_reports_trigger.gs (ONPOINT_LAST_DISPATCH_MS, inside its
      own try/catch, so it can fail while the Rolling heartbeat stays green).
-  4. Watcher trigger (pg_cron): this workflow's own workflow_dispatch runs, sent
-     every 15 minutes by the OntelDB pg_cron job dispatch-cadence-watch (migration
-     302) with the same PAT as the Apps Script triggers. GitHub's 15-min schedule
+  4. Watcher trigger (pg_cron): this workflow's own repository_dispatch runs, sent
+     every 15 minutes by the OntelDB pg_cron job dispatch-cadence-watch (migrations
+     302 and 308) with the same PAT as the Apps Script triggers. GitHub's 15-min schedule
      really ran 1 to 4 times a day, so it is only the backstop: its runs are what
      notice that job stopping. If the PAT dies, dispatches and this trigger stop
      together and the alert waits for the next GitHub-scheduled run.
@@ -83,19 +85,18 @@ REMIND_HOURS = 6
 ANY_DISPATCH = "any_dispatch"
 ONPOINT_REPORTS = "Pipeline: OnPoint Daily Reports"
 WATCHER_TRIGGER = "Watcher trigger (pg_cron)"
+OWN_WORKFLOW = "dispatch-cadence-watch.yml"
 # check name -> workflow file. None = every workflow in the repo.
 CHECKS = {
     ANY_DISPATCH: None,
     "Pipeline: Daily Reports (Rolling)": "daily-reports-rolling.yml",
     "Pipeline: User Priorities": "pipeline-priorities.yml",
     ONPOINT_REPORTS: "onpoint-daily-reports.yml",
-    WATCHER_TRIGGER: "dispatch-cadence-watch.yml",
+    WATCHER_TRIGGER: OWN_WORKFLOW,
 }
-# Run event that counts as a heartbeat; repository_dispatch unless listed here.
-CHECK_EVENTS = {WATCHER_TRIGGER: "workflow_dispatch"}
 # Only runs whose title carries this marker count for the check. The pg_cron job
-# sends inputs.source=pg_cron and the workflow's run-name puts it in the title, so
-# a manual workflow_dispatch run (dry run, threshold_min=0) cannot hide a dead trigger.
+# sends client_payload.source=pg_cron and the workflow's run-name puts it in the title,
+# so any other start of the watcher cannot hide a dead trigger.
 CHECK_TITLE_MARKERS = {WATCHER_TRIGGER: "(pg_cron)"}
 # Per-check floors (minutes) for checks whose normal cadence is slower than the
 # 5-min heartbeats: a lower --threshold-min never drops them below their normal
@@ -239,7 +240,7 @@ def build_email(action, ages, newest, breaches, now, threshold_min=THRESHOLD_MIN
                 "dispatch-cadence-watch is not starting this watcher, so alerts can "
                 "be hours late. If the other checks are breached too, suspect the PAT "
                 "they share. If it is the only one, check the Vault copy of the PAT "
-                "(github_cadence_watch_token; it must be allowed to start workflows "
+                "(github_cadence_watch_token; Contents: Read and write "
                 "on local-pipeline) and the job: net._http_response should show 204.")
         lines += [
             "Rotation map: every GITHUB_TOKEN Script Property (six ontel projects "
@@ -287,30 +288,34 @@ def get_token():
         raise SystemExit("No GITHUB_TOKEN/GH_TOKEN and `gh auth token` failed")
 
 
-def newest_matching(runs, title_marker=None):
-    """created_at of the newest run whose display_title has title_marker (None = any)."""
+def newest_matching(runs, title_marker=None, exclude_workflow=None):
+    """created_at of the newest run whose display_title has title_marker (None = any),
+    skipping runs of the exclude_workflow file."""
     for run in runs:
+        if exclude_workflow and (run.get("path") or "").endswith("/" + exclude_workflow):
+            continue
         if title_marker is None or title_marker in (run.get("display_title") or ""):
             return parse_ts(run["created_at"])
     return None
 
 
-def newest_dispatch_run(repo, workflow_file, token, event="repository_dispatch",
-                        title_marker=None):
-    """created_at of the newest run started by `event` (None when none).
+def newest_dispatch_run(repo, workflow_file, token, title_marker=None):
+    """created_at of the newest repository_dispatch run (None when none).
 
-    With title_marker, the newest of the last 30 such runs whose title has it."""
+    With title_marker, the newest of the last 30 such runs whose title has it.
+    With no workflow_file (all workflows), the newest of the last 30 that is not
+    this watcher's own; 30 of its own in a row is 7.5 hours with nothing else."""
     base = f"https://api.github.com/repos/{repo}/actions"
     path = f"/workflows/{workflow_file}/runs" if workflow_file else "/runs"
-    per_page = 30 if title_marker else 1
+    per_page = 30 if title_marker or not workflow_file else 1
     req = urllib.request.Request(
-        f"{base}{path}?event={event}&per_page={per_page}",
+        f"{base}{path}?event=repository_dispatch&per_page={per_page}",
         headers={"Authorization": f"Bearer {token}",
                  "Accept": "application/vnd.github+json",
                  "X-GitHub-Api-Version": "2022-11-28"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         runs = json.load(resp).get("workflow_runs") or []
-    return newest_matching(runs, title_marker)
+    return newest_matching(runs, title_marker, None if workflow_file else OWN_WORKFLOW)
 
 
 # ---------------------------------------------------------------------------
@@ -348,9 +353,7 @@ def main():
 
     token = get_token()
     now = datetime.now(timezone.utc)
-    newest = {name: newest_dispatch_run(args.repo, wf, token,
-                                        CHECK_EVENTS.get(name, "repository_dispatch"),
-                                        CHECK_TITLE_MARKERS.get(name))
+    newest = {name: newest_dispatch_run(args.repo, wf, token, CHECK_TITLE_MARKERS.get(name))
               for name, wf in CHECKS.items()}
     ages, breaches = evaluate(newest, now, args.threshold_min)
     for name in CHECKS:

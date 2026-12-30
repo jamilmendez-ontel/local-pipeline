@@ -44,7 +44,7 @@ flowchart LR
 | `scripts/` | Apps Script sources, pasted whole into their projects |
 | `scripts-reference/` | Excel exports and Drive uploads used by the workflows |
 
-`main.py` without arguments still runs an old full sequence, including the retired v1 timer extract. No workflow uses it.
+`main.py` without arguments still runs an old full sequence. No workflow uses it. The retired v1 timer extract is no longer part of it.
 
 ## 4. Authentication and authorization
 | Concern | Implementation |
@@ -136,7 +136,7 @@ Past incidents and their causes are told in the root README and in `docs/`.
 | D8 | 2026-11-04 | AR aging columns are found by header name | A layout change had loaded Past Due blank |
 | D9 | 2026-12-04 | No develop branch: PR and one approval into `main` | Schedules run from `main` |
 
-The cadence watcher must never be started by the token it watches.
+The cadence watcher never uses the Apps Script token to read run history. Its 15-minute start does use that token (accepted 2026-12-14), so GitHub's own schedule stays as the backstop.
 
 ## 11. Known technical gaps
 | Gap | Risk | Suggested fix |
@@ -149,5 +149,5 @@ The cadence watcher must never be started by the token it watches.
 | `extract_requirements.py` and `load_historical_timer.py` import a helper that no longer exists | They cannot start; nothing schedules them | Remove or repair |
 | `stg_assets` and `stg_qa_form` are cleared first and refilled in later steps | Readers can see an empty or partial table, for minutes in the case of `stg_assets` | Use the merge pattern |
 | CI does not run the Python tests | A broken change can merge | Add a test workflow |
-| GitHub runs the 15-minute cadence watcher only 1 to 4 times a day | A stopped feed can go unnoticed for hours | Migration 302 (parked) |
+| GitHub runs the 15-minute cadence watcher only 1 to 4 times a day | A stopped feed can go unnoticed for hours | Migrations 302 + 308 (#145) |
 | The schema cannot be rebuilt from `migrations/` alone: some tables were created elsewhere | Slow recovery | Capture the missing definitions |

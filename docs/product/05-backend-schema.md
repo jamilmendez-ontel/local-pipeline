@@ -1,6 +1,6 @@
 # 05 · Backend Schema
 
-> **Owner:** Jamil Mendez · **Last reviewed:** 2026-12-15 against `main` @ `28e6daa` and the live database
+> **Owner:** Jamil Mendez · **Last reviewed:** 2026-12-30 (migration 306 to 308 lines; the rest 2026-12-14 against `main` @ `d41adba` and the live database)
 > **Rule:** every migration file must have a row in the ledger (§6). `node scripts/check-product-docs.mjs` fails otherwise.
 > The naming and layering standard is `DATABASE_ARCHITECTURE.md` in the Ontel projects workspace, not in this repo.
 
@@ -57,7 +57,7 @@ Live size on 2026-12-14: `data_raw` 36 GB, `data_staging` 15 GB, `analytics` 0.5
 | `stg_timer_activities_inc` | `swift_timer_id` | Live Swift timer mirror; rows are never deleted |
 | `stg_timer_entries_clean` | `swift_timer_id` | One row per entry as My Timers shows it |
 | `stg_timer_activities_clean` | `id` | What reports read; refilled hourly. Rows before 2025-09-01 PHT are frozen |
-| `stg_timer_activities` | `id` | Old v1 extract, frozen on 2026-11-25 |
+| `stg_timer_activities` | `id` | Old v1 extract, frozen on 2026-11-25. Keep: the OnStar Awards (`accomplishment-report`) read the uncorrected start times |
 | `stg_daily_reports`, `stg_daily_report_hours`, `stg_daily_report_attendance` | `task_did`; `task_did, req_id` for hours | Swift reports |
 | `stg_onpoint_daily_reports`, `stg_onpoint_users` | `report_id`; `user_id` | OnPoint reports, one per person and date |
 
@@ -87,7 +87,8 @@ Live size on 2026-12-14: `data_raw` 36 GB, `data_staging` 15 GB, `analytics` 0.5
 ### Main serving objects (`analytics`)
 | Object | Reads | Used by |
 |---|---|---|
-| `v_daily_report_approvals` | Swift and OnPoint reports, approvals, roster | DRMC |
+| `v_daily_report_days` | Swift report rows, roster, OnPoint reports | The two rows below |
+| `v_daily_report_approvals` | The view above, OnPoint reports, approvals, roster | DRMC |
 | `mv_hr_report_review`, `v_hr_report_review` | The view above, timers | DRMC monitoring |
 | `mv_daily_report_task_rollup`, `mv_timer_day_rollup` | Report hours; clean timers | The two above |
 | `mv_timer_revenue`, `mv_timer_revenue_daily` | Clean timers, tasks, rates | Revenue in DRMC |
@@ -102,7 +103,7 @@ Live size on 2026-12-14: `data_raw` 36 GB, `data_staging` 15 GB, `analytics` 0.5
 ## 4. Functions and scheduled jobs
 | Function | Purpose |
 |---|---|
-| `data_staging.backfill_asset_did()` | Fills `asset_did` on timers and QA forms |
+| `data_staging.backfill_asset_did()` | Fills `asset_did` on QA forms (the timer half was removed by migration 306) |
 | `data_staging.refresh_timer_entries_clean()`, `rebuild_timer_clean()` | Copy My Timers entries into the clean tables |
 | `analytics.refresh_one_mv(text)` | Refreshes one named view at the end of a load |
 | `analytics.refresh_dr_task_rollup_safe()`, `refresh_timer_day_rollup_safe()` | Refresh for DRMC; never from an empty source, and skipped when nothing changed |
@@ -122,7 +123,7 @@ pg_cron jobs this repo depends on (UTC):
 | `sheet_feed_ts_build` | :55 hourly | TS feed for Google Sheets, skipped when unchanged |
 | `vacuum_stg_asset_tasks`, `vacuum_stg_assets` | 07:30, 07:45 | Table upkeep |
 | `my-timers-shift-reminder`, `my-timers-task-ranges` | every 5 min; 21:30 | Belong to My Timers |
-| `dispatch-cadence-watch` | every 15 min | **Off** until its token is stored (302); sends `source=pg_cron` (305) |
+| `dispatch-cadence-watch` | every 15 min | **Off** until 308 is applied; starts the dispatch cadence watcher (302, 308) |
 
 The database also runs jobs owned by other projects. They are not listed here.
 
@@ -448,9 +449,12 @@ Numbers 045, 269 and 270 were never used. 002, 008, 022, 104, 170, 177 and 217 e
 | 302 | `302_dispatch_cadence_watch_cron.sql` | pg_cron trigger for the dispatch cadence watcher (applied, switched off) |
 | 303 | `303_employee_shifts_us_dst.sql` | `v_employee_shifts.follows_us_dst` and the exempt list for the shift-end reminder |
 | 304 | `304_rls_on_remaining_tables.sql` | Row level security on the 17 tables that had it off |
-| 305 | `305_dispatch_cadence_watch_source_input.sql` | The cadence watcher's pg_cron job marks its runs `(pg_cron)` (applied after #145 merges) |
+| 305 | `305_drmc_daily_report_days.sql` | One row per employee and day for DRMC without needing a Swift row (for days from 2027-01-01) |
+| 306 | `306_backfill_asset_did_qa_only.sql` | `backfill_asset_did()` stops updating the frozen v1 timer table |
+| 307 | `307_retire_raw_timer_activities.sql` | Move the frozen `raw_timer_activities` to `legacy_raw` as a trial before the drop (not applied yet) |
+| 308 | `308_dispatch_cadence_watch_repository_dispatch.sql` | The cadence watcher's pg_cron job sends `repository_dispatch`, which the stored token may do, and marks its runs `(pg_cron)` |
 
-Row 302 was applied to the database from pull request #145; its file reaches `main` when that merges. Row 305 is applied right after that merge.
+Row 302 was applied to the database from pull request #145; its file reaches `main` when that merges.
 
 ## 7. Known schema debts
 - The schema cannot be rebuilt from `migrations/` alone: `ref_employees`, `stg_daily_reports` and others were created outside it.

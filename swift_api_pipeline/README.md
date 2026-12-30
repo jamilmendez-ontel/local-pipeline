@@ -15,7 +15,7 @@ SQL migrations, and per-pipeline orchestration. See the
 | `transform.py` | Raw → staging transformations |
 | `pipeline_notifier.py` | Email notifications via Gmail API |
 | `pipeline.py` | Orgs/projects + user_priorities extraction |
-| `extract_*.py` | Per-pipeline extractors (asset_tasks, forms, timer, etc.) |
+| `extract_*.py` | Per-pipeline extractors (asset_tasks, forms, etc.) |
 | `gmail_client.py` / `calendar_client.py` / `sheets_client.py` | Google API auth |
 | `migrations/` | Numbered SQL migrations (000+) |
 | `daily_reports_export/` | Schema metadata exports for DARA |
@@ -61,7 +61,6 @@ python main.py
 # Single pipeline
 python main.py --pipeline asset_tasks
 python main.py --pipeline forms
-python main.py --pipeline timer
 python main.py --pipeline orgs
 python main.py --pipeline user_priorities
 python main.py --pipeline targeted_asset_tasks
@@ -85,7 +84,7 @@ data_raw ─► data_staging ─► analytics
 (JSONB)    (normalized)    (views + MVs)
 ```
 
-The big pipelines (`asset_tasks`, `forms`, `timer`) keep their raw JSONB
+The big pipelines (`asset_tasks`, `forms`) keep their raw JSONB
 in `data_raw.*` for replay/audit. The lighter targeted pipelines
 (`targeted_asset_tasks`, `targeted_task_requirements`) skip the raw
 layer and write directly to `data_staging.*` — the responses are small
@@ -108,10 +107,9 @@ LIMIT 10;
 
 ## Notable transformation logic
 
-- `data_staging.backfill_asset_did()` — 3-pass matcher (asset_id →
-  asset_name → FA regex) that links timer + QA-form rows to the
-  canonical asset DID. Pass-0 restores from `qa_form_asset_did_lookup`
-  for QA forms (cumulative map; never loses mappings).
+- `data_staging.backfill_asset_did()` — links QA-form rows to the
+  canonical asset DID in two passes (asset path + name, then a name that is
+  unique). QA forms only since migration 306; the v1 timer table is frozen.
 - `data_staging.rebuild_timer_clean()` — builds the clean set (rejected
   duplicate-review entries excluded, removals applied, corrections applied,
   runaway duplicates dropped) in a session TEMP table and syncs only the

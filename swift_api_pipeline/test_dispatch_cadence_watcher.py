@@ -1,12 +1,14 @@
 # swift_api_pipeline/test_dispatch_cadence_watcher.py
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
+import dispatch_cadence_watcher as watcher
 from dispatch_cadence_watcher import (
     ANY_DISPATCH,
-    CHECK_EVENTS,
     CHECK_TITLE_MARKERS,
     CHECKS,
+    OWN_WORKFLOW,
     WATCHER_TRIGGER,
     build_email,
     decide,
@@ -136,10 +138,53 @@ def test_opr_alert_email_names_its_threshold_and_runbook():
 
 # --- Watcher trigger (pg_cron, migration 302) ------------------------------
 
-def test_watcher_trigger_counts_workflow_dispatch_runs_only():
+def test_watcher_trigger_is_its_own_workflow():
     assert CHECKS[WATCHER_TRIGGER] == "dispatch-cadence-watch.yml"
-    # The pipelines stay on repository_dispatch: the Apps Script PAT is what they watch.
-    assert CHECK_EVENTS == {WATCHER_TRIGGER: "workflow_dispatch"}
+
+
+def test_any_dispatch_ignores_the_watchers_own_runs():
+    # pg_cron starts the watcher by repository_dispatch too. Counted, those runs would keep
+    # "any dispatch" green through a full Apps Script outage.
+    own = {"path": ".github/workflows/dispatch-cadence-watch.yml",
+           "display_title": "Watch: Dispatch Cadence (pg_cron)", "created_at": "2026-10-26T11:59:00Z"}
+    other = {"path": ".github/workflows/pipeline-priorities.yml",
+             "display_title": "x", "created_at": "2026-10-26T10:00:00Z"}
+    ten = datetime(2026, 10, 26, 10, 0, tzinfo=timezone.utc)
+    assert newest_matching([own, other], exclude_workflow=OWN_WORKFLOW) == ten
+    assert newest_matching([own], exclude_workflow=OWN_WORKFLOW) is None  # none left = breached
+    assert newest_matching([own, other], "(pg_cron)") == datetime(2026, 10, 26, 11, 59, tzinfo=timezone.utc)
+
+
+def test_api_queries(monkeypatch):
+    # The all-workflows query looks past the watcher's own runs; one workflow's query does not need to.
+    urls = []
+
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return json.dumps({"workflow_runs": [
+            {"path": ".github/workflows/dispatch-cadence-watch.yml", "display_title": "(pg_cron)",
+             "created_at": "2026-10-26T11:59:00Z"},
+            {"path": ".github/workflows/x.yml", "display_title": "x",
+             "created_at": "2026-10-26T10:00:00Z"}]}).encode()
+
+    monkeypatch.setattr(watcher.urllib.request, "urlopen",
+                        lambda req, timeout: urls.append(req.full_url) or Resp())
+    assert watcher.newest_dispatch_run("o/r", None, "t").hour == 10
+    assert watcher.newest_dispatch_run("o/r", OWN_WORKFLOW, "t", "(pg_cron)").hour == 11
+    assert all("event=repository_dispatch" in u for u in urls)
+    assert "/actions/runs?" in urls[0] and "per_page=30" in urls[0]
+    assert "/workflows/dispatch-cadence-watch.yml/runs?" in urls[1]
+
+
+def test_workflow_and_cron_job_agree():
+    root = Path(__file__).resolve().parent
+    wf = (root.parent / ".github" / "workflows" / OWN_WORKFLOW).read_text(encoding="utf-8")
+    sql = (root / "migrations" / "308_dispatch_cadence_watch_repository_dispatch.sql").read_text(encoding="utf-8")
+    assert "types: [dispatch-cadence-watch]" in wf
+    assert "github.event.client_payload.source" in wf
+    assert '"event_type":"dispatch-cadence-watch"' in sql and '"source":"pg_cron"' in sql
+    assert "local-pipeline/dispatches'" in sql
 
 
 def test_dead_watcher_trigger_is_reported_with_its_runbook():

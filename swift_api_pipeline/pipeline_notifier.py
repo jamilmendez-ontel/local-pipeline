@@ -66,10 +66,6 @@ PIPELINE_TABLES = {
         ("data_raw", "raw_invoicing_form"),
         ("data_staging", "stg_invoicing_form"),
     ],
-    "Timer Activities": [
-        ("data_raw", "raw_timer_activities"),
-        ("data_staging", "stg_timer_activities"),
-    ],
     "AR Aging": [
         ("data_raw", "raw_ar_aging"),
         ("data_staging", "stg_ar_aging"),
@@ -79,7 +75,6 @@ PIPELINE_TABLES = {
         ("data_staging", "stg_sales_detail"),
     ],
     "Asset DID Backfill": [
-        ("data_staging", "stg_timer_activities"),
         ("data_staging", "stg_qa_form"),
     ],
     "Analytics MV Refresh": [],

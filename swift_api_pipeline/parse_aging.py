@@ -42,7 +42,7 @@ COLUMN_ALIASES = {
     "transaction_type": ("transaction type",),
     "num": ("num", "no.", "number"),
     "customer": ("customer", "customer full name"),
-    "location": ("location",),
+    "location": ("location", "location full name"),
     "due_date": ("due date",),
     "amount": ("amount",),
     "open_balance": ("open balance",),
@@ -193,7 +193,7 @@ def parse_aging_excel(filepath: str) -> Tuple[Optional[object], List[Dict]]:
             record = {
                 "date": _parse_date(date_val),
                 "transaction_type": _safe_str(cell(row, "transaction_type")),
-                "num": _safe_str(cell(row, "num")),
+                "num": _normalize_num(_safe_str(cell(row, "num"))),
                 "customer": _safe_str(cell(row, "customer")),
                 "location": _safe_str(cell(row, "location")),
                 "due_date": _parse_date(cell(row, "due_date")),
@@ -226,6 +226,14 @@ def _parse_date(val) -> Optional[str]:
         except ValueError:
             continue
     return val_str
+
+
+def _normalize_num(num: Optional[str]) -> Optional[str]:
+    """'075106' -> '75106'. QuickBooks' newer export keeps Num as text with leading zeros;
+    the older one gave numbers. Only all-digit values change."""
+    if num and num.isdigit():
+        return num.lstrip("0") or "0"
+    return num
 
 
 def _safe_str(val) -> Optional[str]:

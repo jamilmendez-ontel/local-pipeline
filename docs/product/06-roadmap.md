@@ -21,7 +21,8 @@
 | Item | State on 2026-12-15 | Next step |
 |---|---|---|
 | Asset tasks: keep a project that did not load, repair the drop alarm (#151) | Open | One approval |
-| Reliable trigger for the cadence watcher (#145, migrations 302 + 305) | 302 applied, switched off | Owner stores the token, activate, merge, then apply 305 |
+| Reliable trigger for the cadence watcher (#145, migrations 302 + 308) | 302 applied, switched off; the stored token works for `repository_dispatch` | One approval, apply 308, activate, merge |
+| Drop the v1 raw timer table (migration 307, 2026-12-30) | Archived and checked; migration in the PR, not applied | Apply, check the logs weekly for readers, drop not before 2027-02-03 |
 | Incremental asset tasks | Shadow, compared nightly | Plan the switch of every reader |
 
 ## 3. Waiting on a decision

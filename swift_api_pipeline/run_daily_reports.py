@@ -52,23 +52,30 @@ def get_current_period():
         return None, None
 
 
+# Filed daily reports in a period, from both sources: OnPoint reports (approved in
+# OnPoint, since 2026-11) and Swift reports someone started. A blank pending day
+# (nothing filed) is not counted: Swift pre-created one for every person and day,
+# and from 2027-01-01 DRMC generates them (migration 305), so counting them would
+# keep every period open. remaining = filed but not yet approved.
+PERIOD_STATUS_SQL = """
+SELECT COUNT(*) AS total,
+       COUNT(*) FILTER (WHERE task_status = 'approved') AS approved,
+       COUNT(*) FILTER (WHERE task_status = 'cancelled') AS cancelled,
+       COUNT(*) FILTER (WHERE task_status NOT IN ('approved', 'cancelled')) AS remaining
+FROM analytics.v_daily_report_approvals
+WHERE work_date >= $1 AND work_date <= $2
+  AND (source = 'onpoint' OR task_status <> 'pending')
+"""
+
+
 def check_period_complete(period_start, period_end):
-    """Check if all tasks in the period are approved or cancelled.
+    """Check if every filed report in the period is approved or cancelled.
 
     Returns (is_complete, total, approved, cancelled, remaining).
     """
     db = get_db()
     result = retry_db(
-        lambda: db.fetchrow(
-            f"SELECT "
-            f"  COUNT(*) AS total, "
-            f"  COUNT(*) FILTER (WHERE task_status = 'approved') AS approved, "
-            f"  COUNT(*) FILTER (WHERE task_status = 'cancelled') AS cancelled, "
-            f"  COUNT(*) FILTER (WHERE task_status NOT IN ('approved', 'cancelled')) AS remaining "
-            f"FROM {SCHEMA_STAGING}.stg_daily_reports "
-            f"WHERE work_date >= $1 AND work_date <= $2",
-            period_start, period_end,
-        ),
+        lambda: db.fetchrow(PERIOD_STATUS_SQL, period_start, period_end),
         description="check period status",
     )
     close_db()

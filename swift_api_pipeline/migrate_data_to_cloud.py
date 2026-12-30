@@ -53,7 +53,6 @@ TABLES: list[tuple[str, str]] = [
     ("data_raw", "raw_form_qa_ts16"),
     ("data_raw", "raw_form_qa_ts17"),
     ("data_raw", "raw_form_qa_ts18"),
-    ("data_raw", "raw_timer_activities"),
     ("data_raw", "raw_timer_activities_historical"),
     ("data_raw", "raw_ar_aging"),
     ("data_raw", "raw_sales_detail"),

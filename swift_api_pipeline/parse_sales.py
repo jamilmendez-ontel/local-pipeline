@@ -44,18 +44,32 @@ MONTH_YEAR_PATTERN = re.compile(
 )
 
 # Map from header text (lowered) → output field name
+# Both QuickBooks header sets are accepted: the older one ("Date", "Customer", "Memo/Description",
+# "Qty") and the newer one first seen 2026-12-18 ("Transaction date", "Customer full name",
+# "Description", "Quantity").
 COLUMN_MAP = {
     "date": "date",
+    "transaction date": "date",
     "transaction type": "transaction_type",
     "num": "num",
     "customer": "customer",
+    "customer full name": "customer",
     "memo/description": "memo_description",
+    "description": "memo_description",
     "qty": "qty",
+    "quantity": "qty",
     "sales price": "sales_price",
     "amount": "amount",
     "balance": "balance",
     "p.o. number": "po_number",
     "service date": "service_date",
+}
+
+# A file without one of these is rejected (and alerted) instead of loading the field as NULL.
+REQUIRED_FIELDS = {
+    "date": "Date", "transaction_type": "Transaction Type", "num": "Num",
+    "customer": "Customer", "memo_description": "Memo/Description", "qty": "Qty",
+    "amount": "Amount",
 }
 
 
@@ -175,6 +189,13 @@ def parse_sales_excel(filepath: str) -> Tuple[Optional[object], List[Dict]]:
 
     # Build column index from header row
     col_index = _build_column_index(df)
+    missing = [label for field, label in REQUIRED_FIELDS.items() if field not in col_index]
+    if missing:
+        found = [str(v).strip() for v in df.iloc[4].tolist() if pd.notna(v)] if len(df) > 4 else []
+        raise ValueError(
+            "Sales layout changed: missing column(s) " + ", ".join(missing)
+            + ". Columns in the file: " + ", ".join(found)
+        )
 
     # Helper to get a cell value by field name
     def _get(row, field):
@@ -211,7 +232,7 @@ def parse_sales_excel(filepath: str) -> Tuple[Optional[object], List[Dict]]:
             record = {
                 "date": _parse_date(_get(row, "date")),
                 "transaction_type": _safe_str(_get(row, "transaction_type")),
-                "num": _safe_str(_get(row, "num")),
+                "num": _normalize_num(_safe_str(_get(row, "num"))),
                 "customer": _safe_str(_get(row, "customer")),
                 "memo_description": _safe_str(_get(row, "memo_description")),
                 "qty": _safe_int(_get(row, "qty")),
@@ -241,6 +262,14 @@ def _parse_date(val) -> Optional[str]:
         except ValueError:
             continue
     return None
+
+
+def _normalize_num(num: Optional[str]) -> Optional[str]:
+    """'075106' -> '75106'. QuickBooks' newer export keeps Num as text with leading zeros;
+    the older one gave numbers. Only all-digit values change."""
+    if num and num.isdigit():
+        return num.lstrip("0") or "0"
+    return num
 
 
 def _safe_str(val) -> Optional[str]:

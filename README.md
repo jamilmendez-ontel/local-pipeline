@@ -59,7 +59,7 @@ due). Logic check: `node scripts/sim_pipeline_trigger_scheduler.js`.
 | `pipeline-open-items-data.yml` | Nightly Apps Script | OIR-scoped Swift snapshots + downstream report dispatch |
 | `gmail-pipeline.yml` | Apps Script gmail_trigger.gs (frequent) | AR aging + sales detail when Daily Revenue Report email arrives |
 | `pipeline-health-watch.yml` | Daily 18:00 UTC | Warehouse health checks (failed cron runs, stale refreshes, blank tables, slow rebuild; the rebuild alarm auto-resets its pg_stat high-water after firing so one outlier can't re-email daily); emails Jamil only on findings, silent when healthy |
-| `dispatch-cadence-watch.yml` | OntelDB pg_cron job `dispatch-cadence-watch` every 15 min (:07/:22/:37/:52, migration 302, `workflow_dispatch` with the same PAT as the Apps Script triggers, Vault `github_cadence_watch_token`; update that copy when the PAT is replaced); GHA cron as backstop (GitHub really runs it 1-4 times a day); never `repository_dispatch` | Dispatch heartbeat (INIT-827): lists runs with the built-in `GITHUB_TOKEN` (`actions: read`), so the check does not depend on the Apps Script PAT it watches. Its pg_cron trigger does: if that PAT dies, the alert waits for the next GHA backstop run. Breach = newest `repository_dispatch` run older than 30 min for any workflow, or for either 5-min heartbeat (Daily Reports Rolling = ontel Apps Script, User Priorities = nanoninth Apps Script, so a token dead in one project is caught too), plus **OnPoint Daily Reports** (the DRMC feed dispatched about every 15 min by the same Rolling trigger) at **45 min**, since that dispatch sits in its own try/catch and can fail while Rolling stays green (2026-12-02 had a 68-min gap; normal gaps 15-20 min, outliers 33-35), plus **Watcher trigger (pg_cron)** at 45 min (only runs titled `(pg_cron)` count: the job sends `inputs.source=pg_cron`, so a manual run cannot hide a dead trigger; an alert where only this check is breached says so and does not blame the Apps Script PAT), so a stopped trigger is reported by the next backstop run. Emails Jamil once per outage, a reminder every 6 h, once on recovery; the alerting state rides in `actions/cache`. 30 days of history: dispatches run 24/7, worst normal gap 5.6 min. `workflow_dispatch`: `source` (leave `manual`), `dry_run`, `threshold_min` (OnPoint Daily Reports never goes below its 45; 0 breaches every check and exercises the email path; the next run sends the recovery email). Local: `python swift_api_pipeline/dispatch_cadence_watcher.py --dry-run` |
+| `dispatch-cadence-watch.yml` | OntelDB pg_cron job `dispatch-cadence-watch` every 15 min (:07/:22/:37/:52, migrations 302 + 308, `repository_dispatch` with the same PAT as the Apps Script triggers, Vault `github_cadence_watch_token`; update that copy when the PAT is replaced); GHA cron as backstop (GitHub really runs it 1-4 times a day) | Dispatch heartbeat (INIT-827): lists runs with the built-in `GITHUB_TOKEN` (`actions: read`), so the check does not depend on the Apps Script PAT it watches. Its pg_cron trigger does: if that PAT dies, the alert waits for the next GHA backstop run. Breach = newest `repository_dispatch` run older than 30 min for any other workflow (its own runs do not count), or for either 5-min heartbeat (Daily Reports Rolling = ontel Apps Script, User Priorities = nanoninth Apps Script, so a token dead in one project is caught too), plus **OnPoint Daily Reports** (the DRMC feed dispatched about every 15 min by the same Rolling trigger) at **45 min**, since that dispatch sits in its own try/catch and can fail while Rolling stays green (2026-12-02 had a 68-min gap; normal gaps 15-20 min, outliers 33-35), plus **Watcher trigger (pg_cron)** at 45 min (only runs titled `(pg_cron)` count: the job sends `client_payload.source=pg_cron`, so a manual run cannot hide a dead trigger; an alert where only this check is breached says so and does not blame the Apps Script PAT), so a stopped trigger is reported by the next backstop run. Emails Jamil once per outage, a reminder every 6 h, once on recovery; the alerting state rides in `actions/cache`. 30 days of history: dispatches run 24/7, worst normal gap 5.6 min. `workflow_dispatch`: `dry_run`, `threshold_min` (OnPoint Daily Reports never goes below its 45; 0 breaches every check and exercises the email path; the next run sends the recovery email). Local: `python swift_api_pipeline/dispatch_cadence_watcher.py --dry-run` |
 | `holiday-feed-watch.yml` | Apps Script Mon 6 PM ET + cron Thu 22:00 UTC backstop | PH holiday proclamation watch: lawphil proclamation index (+ Official Gazette RSS when not 403-blocked) + Nager.Date vs `reference.ref_holidays`; emails Jamil proposed INSERT/UPDATE SQL (never writes the table), silent when nothing new (see below) |
 | `duplicate-asset-watch.yml` | Apps Script daily 9 AM ET (no cron backstop: stateless) | Swift assets created twice (same project, path and name), which leave timer (clean table) / QA form `asset_did` empty; emails Jamil an HTML report (Ontel style: KPI cards, sections fix-first / merge / clutter, blank timers + hours per site) with workbooks attached, one for all CGs plus one per CG (CG1 Verizon / CG2 AT&T-DISH / CG3 TMO-USCC from `stg_assets.carrier_group`) to share with each team (Summary, Groups, Copies, Blank timers); new groups daily, full list Mondays ET; never writes |
 | `sync-schedule-changes.yml` | Apps Script scheduler daily 8 PM PHT (`schedule_changes`, Asia/Manila clock) + cron 00:00 UTC backstop | HR schedule-changes sheet → `raw_schedule_changes` / `stg_schedule_change_history` / `v_employee_schedule_history` (DRMC directory Schedule history); idempotent upsert-then-prune, so the 8 AM PHT backstop is harmless; `workflow_dispatch` has a `dry_run` input |
@@ -85,13 +85,12 @@ main.py
 │   ├── extract_asset_tasks.py → raw_asset_tasks (6 workers, COPY)
 │   │   └── transform.py → stg_assets (RPC), stg_asset_tasks (server-side SQL)
 │   ├── pipeline.py:user_priorities → raw_user_priorities → stg_user_priorities
-│   ├── extract_forms.py → raw_form_qa_ts13..ts19 (dynamic, `reference.ref_qa_forms`) → stg_qa_form
-│   └── extract_timer.py → raw_timer_activities → stg_timer_activities (mv_project_summary; no longer feeds the clean table)
+│   └── extract_forms.py → raw_form_qa_ts13..ts19 (dynamic, `reference.ref_qa_forms`) → stg_qa_form
 │   (pg_cron, migration 285) app_my_timers.entries_layout → refresh_timer_entries_clean() → stg_timer_entries_clean
 │       └── (pg_cron :35, migration 288) rebuild_timer_clean() → stg_timer_activities_clean (rows since 2025-09-01 PHT)
 │
 └── Post-Phase 2:
-    ├── data_staging.backfill_asset_did() (3-pass: asset_id → asset_name → FA regex)
+    ├── data_staging.backfill_asset_did() (QA forms only since migration 306: path + name, then unique name)
     └── analytics.refresh_one_mv() × 5 (mv_project_summary, mv_technician_stats, mv_daily_completion,
         mv_timer_revenue — timer→revenue attribution, migrations 209-212: asset-path market crosswalk
         + rate-sheet amounts split by tech time-share; see docs/specs/timer-revenue-market-crosswalk.md,
@@ -99,25 +98,19 @@ main.py
         225 and 228; listed after mv_timer_revenue because it reads from it)
 ```
 
-**Step order across the two nightly workflows is load-bearing for `asset_did`.**
-`pipeline-asset-tasks` runs at 04:18 UTC and `pipeline-timer` after it (04:21 for
-years; dispatched ~05:15 UTC / 1:15 AM ET since the 2026-08-06 trigger move), and
-`transform_timer_activities` does `DELETE FROM stg_timer_activities WHERE
-start_date = <extraction MONTH bucket>` then re-inserts **without** `asset_did`.
-So asset-tasks' backfill was always undone three minutes later, and
-`rebuild_timer_clean()` then copied the NULLs into the clean table: `asset_did`
-was structurally NULL for the whole current month-to-date and only filled in
-once the month rolled over and the DELETE stopped touching those rows (measured
-2026-08-07: 0 of 2,354 rows in the 2026-08-01 bucket, against 77-80% for every
-earlier month). No asset means no market means no rate, so attributed revenue was
-blank for the current month, every month.
+**`backfill_asset_did()` fills QA forms only (migration 306).** The v1 timer extract was retired on
+2026-11-25 and its code is removed, so `stg_timer_activities` is frozen. Keep the table: the
+OnStar Awards (`Ontel/accomplishment-report`, `lib/awards/liveReview.ts`) read its uncorrected
+start times. Do not remove the backfill step from `pipeline-asset-tasks` or `pipeline-timer`: a
+failure there stops the steps after it, and the same Python step fills `carrier_group` on
+`stg_assets`. Timer rows get their `asset_did` from My Timers through `rebuild_timer_clean()`.
 
-`pipeline-timer` therefore runs its own **backfill after the reload** and its own
-**analytics refresh after the reload** (the 04:18 refresh cannot see
-timer data that lands at 04:21). Do not remove either step, and do not rely on
-asset-tasks' backfill for timer rows. The durable fix is to populate `asset_did`
-during the transform's INSERT so no ordering dependency exists at all; until then
-these two steps are what keep the current month priced.
+**`data_raw.raw_timer_activities` is on its way out (migration 307).** The migration moves it to
+`legacy_raw`, which no application role can use, so a reader we do not know about fails and can be found:
+look for `raw_timer_activities` with `does not exist` in the Postgres logs and 404s on
+`/rest/v1/raw_timer_activities` in the API logs at least every 7 days. Move such a reader to
+`stg_timer_entries_clean`; if it cannot move at once, run the rollback file. The drop is a separate
+migration, not before 2027-02-03. A verified full export was made on 2026-12-30.
 
 **The Timer Activity Entries email (2026-11-04) and the old Timer Correction /
 Removal forms (2026-11-05) are RETIRED.** My Timers (https://ontel-my-timers.vercel.app)
@@ -129,9 +122,7 @@ Apps Script files (`scripts/timer_correction_trigger.gs`, `timer_removal_trigger
 `timer_duplicate_resolve_trigger.gs`), the `timer_emails_first` / `timer_emails_second`
 jobs in `scripts/pipeline_trigger.gs`, and the one-off audit scripts that built form
 links. The `app_timer.*` tables those modes wrote stay in the database (code-only
-removal). Side effect: the v1 Swift timer extract (`stg_timer_activities`, read only by
-`analytics.mv_project_summary` and `analytics.v_timer_activities`) now runs once a day,
-~1:15 AM ET, instead of three times.
+removal).
 
 **Since migration 288 (2026-11-04) the reports read My Timers' answer.**
 `rebuild_timer_clean()` no longer builds `stg_timer_activities_clean` from the raw extract
@@ -348,9 +339,9 @@ Swift report row of the same person and day, from 2026-11-01:
   or the OnPoint report's notes + hours in their place).
 
 Not carried over (by decision, 2026-11-20): approver / approved-at and attachments.
-Swift pre-creates its daily report rows a year ahead; the overlay needs one per
-person-day, so before those run out (last week: 2026-12-28) DRMC must key on
-`emp_id` + `work_date` instead of the Swift `task_did`.
+Swift's pre-created daily report rows stop at 2026-12-31. From 2027-01-01
+`analytics.v_daily_report_days` (migration 305) generates the missing person-days
+from the roster, so OnPoint reports and missing-report flags keep working.
 
 ### Other extractors
 
@@ -364,7 +355,7 @@ person-day, so before those run out (last week: 2026-12-28) DRMC must key on
 | `run_onpoint_daily_reports.py` | OnPoint v1 API `time.approvals.list` (one report date + one status per call: it caps at 200 rows with no cursor, so a full page aborts the run) -> filed reports (submitted / approved / rejected) upserted into `data_raw.raw_onpoint_daily_reports` + `data_staging.stg_onpoint_daily_reports`; rows in the re-pulled window that OnPoint no longer lists are deleted in the same statement; a window with 0 reports aborts instead. `users.get` fills `stg_onpoint_users` (email = join key to the roster, refreshed daily). Token `ONPOINT_PAT` (time-admin scope). `--dry-run` pulls and counts only |
 | `extract_revenue_rates.py` | `reference.ref_task_revenue_rates` from a manually-maintained sheet |
 | `sync_schedule_changes.py` | HR schedule-changes sheet (all template tabs via Sheets v4) → `data_raw.raw_schedule_changes` + `data_staging.stg_schedule_change_history` + `analytics.v_employee_schedule_history` (migration 253) for the DRMC directory Schedule history section, plus `analytics.v_schedule_roster_reconciliation` (migration 255) comparing the current declared schedule with the roster shift. Scheduled daily at 8 PM PHT by `sync-schedule-changes.yml` (Apps Script `triggerScheduleChangesSync`, cron backstop 8 AM PHT); needs `SCHEDULE_SHEETS_TOKEN` pointing at a Sheets-scoped pickle (`sheets_rw_token.pickle` works; the drive-readonly `sheets_token.pickle` does not). Upsert-then-prune refresh, wipe guard at <50% of previous staging count. See `reference/schedule-changes-sheet.md`. |
-| `sync_employees.py` | HR "Active Employee Information" sheet → `reference.ref_employees` with per-change history rows (`effective_date`), approver columns → `reference.ref_employee_approvers`, resignation-on-absence = `is_active=false` + `resignation_date` = last approved work date (skipped when the sheet returns < 50% of the active count). Daily at 7 PM PHT since 2026-09-16 via `sync-employees.yml` (Apps Script `triggerEmployeeSync`, cron backstop 7 AM PHT); `--apply` writes, otherwise dry run. |
+| `sync_employees.py` | HR "Active Employee Information" sheet → `reference.ref_employees` with per-change history rows (`effective_date`), approver columns → `reference.ref_employee_approvers`, resignation-on-absence = `is_active=false` + `resignation_date` = last approved work date in Swift or OnPoint (skipped when the sheet returns < 50% of the active count). Daily at 7 PM PHT since 2026-09-16 via `sync-employees.yml` (Apps Script `triggerEmployeeSync`, cron backstop 7 AM PHT); `--apply` writes, otherwise dry run. |
 
 ### Holiday calendar + proclamation watch (2026-08-27)
 
@@ -407,7 +398,7 @@ published).
 | `config.py` | Configuration loader (Swift creds, DB, logging) |
 | `db.py` | asyncpg pool with sync bridge (background event loop thread). Retries 3× on transient DNS blips. |
 | `base_extractor.py` | Shared base for extractors (Swift auth, pipeline_runs tracking). Swift login retries 5xx/429/network errors with 15/30/60/120s backoff (5 attempts, 60s timeout); a 4xx fails fast; after a failed login the rest of the run fails at once (circuit breaker), and a 401 herd re-logs in once (since 2026-10-14, #104). |
-| `transform.py` | All transformation logic (raw → staging), server-side SQL. Timer transform (since 2026-09-15, #73): after the month-bucket reload, (project, member) pairs present in an earlier run of the bucket but absent from this run are carried forward from the latest earlier raw run that had them (Swift drops deactivated/resigned members from its report; the reload used to erase their month-to-date). Carried members are named in a WARNING in the pipeline email's log; a whole project missing from the run (extraction failure) is carried forward too and turns the nightly email red (ABNORMAL ROW COUNT). The 2026 losses (17 member-months) were restored from raw by a one-off local script on 2026-09-15 (see WORK_LOG). |
+| `transform.py` | All transformation logic (raw → staging), server-side SQL. |
 | `pipeline_notifier.py` | Email notifications via Gmail API |
 | `pipeline.py` | Orgs/projects and user_priorities extraction |
 | `gmail_client.py` | Gmail API authentication |
@@ -427,7 +418,6 @@ python main.py
 # Single pipeline
 python main.py --pipeline asset_tasks
 python main.py --pipeline forms
-python main.py --pipeline timer
 python main.py --pipeline orgs
 python main.py --pipeline user_priorities
 python main.py --pipeline targeted_asset_tasks   # OIR-scoped

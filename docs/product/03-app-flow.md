@@ -65,7 +65,7 @@ The `.gs` files are the committed source. What is installed in Apps Script is a 
 ### 3.3 Watchers and audits
 | Workflow | Trigger | Alerts |
 |---|---|---|
-| `dispatch-cadence-watch.yml` | cron every 15 min, never by dispatch | Owner: no dispatch for 30 min (45 for OnPoint), a reminder every 6 h, and recovery |
+| `dispatch-cadence-watch.yml` | OntelDB pg_cron every 15 min (`dispatch-cadence-watch`); GitHub cron as backstop | Owner: no dispatch for 30 min (45 for OnPoint), a reminder every 6 h, and recovery |
 | `pipeline-health-watch.yml` | cron 18:00 | Owner, only with findings |
 | `schedule-feed-audit.yml` | dispatch every 15 min; cron hourly | Owner, plus a notice to the members who plan tasks |
 | `duplicate-asset-watch.yml` | dispatch, daily | Owner, only with findings |
@@ -96,7 +96,7 @@ Reports and the date validator live in their own repositories.
 
 **Revenue email.** Apps Script finds the unread email and starts the workflow. AR aging loads first, then sales. An email is keyed by its received time, so it loads once. If its load fails partway it is tried again after 2 minutes and on the next runs, and given up after 6 attempts. A second email on the same Eastern day replaces the first in staging.
 
-**Daily reports.** Swift and OnPoint land in separate tables. `analytics.v_daily_report_approvals` lays a filed OnPoint report over the Swift one for the same person and day, and DRMC reads the result.
+**Daily reports.** Swift and OnPoint land in separate tables. `analytics.v_daily_report_approvals` lays a filed OnPoint report over the Swift one for the same person and day, and DRMC reads the result. The list of person-days comes from `analytics.v_daily_report_days` (migration 305): the Swift rows, plus a generated pending row for each active employee and day from 2027-01-01, because Swift's pre-created rows stop at 2026-12-31. A Swift row always wins.
 
 **Timers.** My Timers holds the live entries. pg_cron copies them to `stg_timer_entries_clean` (hourly at :20) and refills `stg_timer_activities_clean` (hourly at :35), which the reports read.
 
