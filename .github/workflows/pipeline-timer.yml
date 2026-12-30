@@ -3,8 +3,8 @@ name: "Pipeline: Timer"
 # The one daily timer run (~1:15 AM ET / 13:15 PHT): backfill, Excel exports
 # (raw + clean, Drive + email), MV refresh.
 #
-# The v1 Swift timer extract (`main.py --pipeline timer`) was RETIRED here on
-# 2026-11-25: its last readers moved to the clean table (migration 297) and the
+# The v1 Swift timer extract was RETIRED here on 2026-11-25 (its code was removed
+# with migration 307): its last readers moved to the clean table (migration 297) and the
 # raw export now reads timer sync v2 (data_staging.stg_timer_activities_inc, the
 # live Swift mirror My Timers reads). v1's stg_timer_activities is frozen at its
 # 2026-11-25 01:19 ET load. This workflow no longer rebuilds the clean table: since

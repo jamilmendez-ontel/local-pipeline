@@ -60,7 +60,7 @@ Gmail API ──────┘    │  (JSONB)     │    │ (parsed)      │
 - **Date range:** 1st of current month to yesterday (on 1st of month: previous full month)
 - **Timezone:** America/New_York for all date params
 
-### Extraction (`extract_timer.py`)
+### Extraction (`extract_timer.py`, retired 2026-11-25, code removed)
 
 1. 6 parallel workers fetch from `ref_ontel_techops_projects`
 2. Queue-based batching: API → Queue → Loader thread
@@ -69,7 +69,7 @@ Gmail API ──────┘    │  (JSONB)     │    │ (parsed)      │
 
 ### Raw Storage
 
-**Table:** `data_raw.raw_timer_activities`
+**Table:** `data_raw.raw_timer_activities` (retired; migration 307 moves it to `legacy_raw`)
 
 | Column | Type | Description |
 |--------|------|-------------|
