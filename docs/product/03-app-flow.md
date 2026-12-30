@@ -1,6 +1,6 @@
 # 03 · Pipeline Flow
 
-> **Owner:** Jamil Mendez · **Last reviewed:** 2026-12-14 against `main` @ `d41adba`
+> **Owner:** Jamil Mendez · **Last reviewed:** 2026-12-30 (section 4 chains; the rest 2026-12-14 against `main` @ `d41adba`)
 > **Rule:** every file in `.github/workflows/` must appear in §3. `node scripts/check-product-docs.mjs` fails otherwise.
 
 ## 1. Who starts what
@@ -84,11 +84,14 @@ flowchart TD
   S[6 PM PHT package scrape] --> A2[second asset-task load]
   A2 --> V[date validator]
   A2 -->|Friday| W[weekly compliance report]
+  N --> CP[Invoice Compliance page in OnPoint]
+  A2 --> CP
   O[2 AM ET Open Items data] -->|Monday, Friday| OR[Open Items report]
   M[Daily Revenue Report email] --> G[AR aging, then sales]
 ```
 
 If there is no package scrape on a Friday, there is no weekly compliance report that day (accepted).
+The Invoice Compliance page is rebuilt after every full load, so it is at most a day old; a failed start leaves the previous page up.
 Reports and the date validator live in their own repositories.
 
 ## 5. Key journeys
