@@ -451,7 +451,7 @@ Numbers 045, 269 and 270 were never used. 002, 008, 022, 104, 170, 177 and 217 e
 | 304 | `304_rls_on_remaining_tables.sql` | Row level security on the 17 tables that had it off |
 | 305 | `305_drmc_daily_report_days.sql` | One row per employee and day for DRMC without needing a Swift row (for days from 2027-01-01) |
 | 306 | `306_backfill_asset_did_qa_only.sql` | `backfill_asset_did()` stops updating the frozen v1 timer table |
-| 307 | `307_retire_raw_timer_activities.sql` | Move the frozen `raw_timer_activities` to `legacy_raw` as a trial before the drop (not applied yet) |
+| 307 | `307_retire_raw_timer_activities.sql` | Move the frozen `raw_timer_activities` to `legacy_raw` as a trial before the drop (applied 2026-12-30) |
 | 308 | `308_dispatch_cadence_watch_repository_dispatch.sql` | The cadence watcher's pg_cron job sends `repository_dispatch`, which the stored token may do, and marks its runs `(pg_cron)` |
 
 Row 302 was applied to the database from pull request #145; its file reaches `main` when that merges.

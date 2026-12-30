@@ -18,11 +18,11 @@
 | **Daylight saving** | Nov to Dec | US-hours roles keep Eastern time in tardy and schedule views |
 
 ## 2. In flight
-| Item | State on 2026-12-15 | Next step |
+| Item | State on 2026-12-30 | Next step |
 |---|---|---|
 | Asset tasks: keep a project that did not load, repair the drop alarm (#151) | Open | One approval |
 | Reliable trigger for the cadence watcher (#145, migrations 302 + 308) | 302 applied, switched off; the stored token works for `repository_dispatch` | One approval, apply 308, activate, merge |
-| Drop the v1 raw timer table (migration 307, 2026-12-30) | Archived and checked; migration in the PR, not applied | Apply, check the logs weekly for readers, drop not before 2027-02-03 |
+| Drop the v1 raw timer table (migration 307, 2026-12-30) | Archived and checked; moved to `legacy_raw` on 2026-12-30 | Check the logs at least every 7 days for readers, drop not before 2027-02-03 |
 | Incremental asset tasks | Shadow, compared nightly | Plan the switch of every reader |
 
 ## 3. Waiting on a decision
