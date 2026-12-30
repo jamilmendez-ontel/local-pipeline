@@ -62,7 +62,7 @@ def parse_timestamp(val) -> datetime:
 
 
 def validate_transform_counts(db, raw_tables, stg_table, run_id, transformed_count,
-                              raw_count_sql: str = None):
+                              raw_count_sql: str = None, raw_count_args: tuple = ()):
     """Compare raw and staging row counts after a transform to catch silent data loss.
 
     raw_count_sql: optional override ($1 = run_id) for transforms that
@@ -74,7 +74,7 @@ def validate_transform_counts(db, raw_tables, stg_table, run_id, transformed_cou
 
     raw_count = 0
     if raw_count_sql:
-        raw_count = db.fetchval(raw_count_sql, run_id)
+        raw_count = db.fetchval(raw_count_sql, run_id, *raw_count_args)
     else:
         for table in raw_tables:
             count = db.fetchval(
@@ -509,11 +509,12 @@ def run_asset_tasks_transform(run_id: str = None):
             print("No successful asset_tasks pipeline runs found")
             return
 
-    asset_count = transform_asset_tasks(db, run_id)
+    kept = kept_project_dids(db, run_id)
+    asset_count = transform_asset_tasks(db, run_id, kept)
 
     print(f"\nRow Count Validation:")
     validate_transform_counts(db, "raw_asset_tasks", "stg_asset_tasks", run_id, asset_count,
-                              raw_count_sql=ASSET_TASKS_RAW_DISTINCT_SQL)
+                              raw_count_sql=ASSET_TASKS_RAW_DISTINCT_SQL, raw_count_args=(kept,))
 
     print(f"\n{'='*60}")
     print(f"Transformation Summary:")
@@ -525,9 +526,7 @@ def transform_assets(db, run_id: str):
     """Transform raw_asset_tasks to stg_assets using SQL aggregation (RPC)"""
     print(f"[{datetime.now():%H:%M:%S}] Transforming assets...")
 
-    # Clear ALL existing staging data (full refresh)
-    db.execute(f'DELETE FROM {SCHEMA_STAGING}.stg_assets')
-    print(f"[{datetime.now():%H:%M:%S}] Cleared old data from stg_assets")
+    kept = kept_project_dids(db, run_id)
 
     # Use SQL aggregation via RPC — single call, no 1000-row cap.
     # 600s timeout: aggregates 2.2M raw rows, can take >5 min under load.
@@ -537,8 +536,18 @@ def transform_assets(db, run_id: str):
         run_id,
         statement_timeout=600,
     )
+    assets_list = [a for a in assets_list if a["project_did"] not in kept]
+    if not assets_list:
+        raise RuntimeError(f"No assets found for run {run_id}; stg_assets left as it was")
 
     print(f"[{datetime.now():%H:%M:%S}] Found {len(assets_list):,} unique assets")
+
+    # Clear only after the aggregation has its answer, so the table is not empty
+    # for the minutes it takes, nor left empty when it fails.
+    db.execute(
+        f'DELETE FROM {SCHEMA_STAGING}.stg_assets WHERE project_did <> ALL($1::text[])', kept
+    )
+    print(f"[{datetime.now():%H:%M:%S}] Cleared old data from stg_assets")
 
     # Insert in batches via executemany with UPSERT
     batch_size = 5000
@@ -739,8 +748,30 @@ ASSET_TASK_COLUMNS = [
 ]
 
 
+def kept_project_dids(db, run_id: str) -> list:
+    """Projects this extract run did not load in full (failed, empty, abnormal drop).
+
+    Their staging rows stay as the last good run left them. Until 2026-12-14 the
+    transforms treated such a project as emptied: TS19 and TS20 disappeared from
+    stg_asset_tasks for up to 25 hours on 2026-10-24, TS20 again on 10-27 and 11-02.
+    """
+    dids = db.fetchval(
+        f"SELECT CASE WHEN jsonb_typeof(metadata->'kept_project_dids') = 'array' "
+        f"THEN ARRAY(SELECT jsonb_array_elements_text(metadata->'kept_project_dids')) END "
+        f"FROM {SCHEMA_PIPELINE}.pipeline_runs WHERE run_id = $1",
+        run_id
+    ) or []
+    if dids:
+        print(f"[{datetime.now():%H:%M:%S}] Keeping the existing rows of {len(dids)} project(s) "
+              f"this run did not load in full: {', '.join(dids)}")
+    return list(dids)
+
+
 def build_asset_tasks_merge_sql():
     """Merge-in-place of raw_asset_tasks (run $1) into stg_asset_tasks.
+
+    $2 lists the projects to leave alone (kept_project_dids): nothing of theirs is
+    read from raw, changed or deleted.
 
     ONE statement (the 2026-06-05 lesson: a separate DELETE that committed
     before a timed-out INSERT left the table empty), three data-modifying CTEs:
@@ -764,12 +795,13 @@ def build_asset_tasks_merge_sql():
         f"WITH src AS ("
         f"  SELECT DISTINCT ON (r.data->>'Task_DID') {src_select}, $1::uuid AS run_id"
         f"  FROM {SCHEMA_RAW}.raw_asset_tasks r"
-        f"  WHERE r.run_id = $1"
+        f"  WHERE r.run_id = $1 AND r.project_did <> ALL($2::text[])"
         f"  ORDER BY r.data->>'Task_DID', r.id DESC"
         f"), gone AS ("
         f"  DELETE FROM {SCHEMA_STAGING}.stg_asset_tasks g"
-        f"  WHERE g.task_did IS NULL"
-        f"     OR NOT EXISTS (SELECT 1 FROM src WHERE src.task_did = g.task_did)"
+        f"  WHERE COALESCE(g.project_did, '') <> ALL($2::text[])"
+        f"    AND (g.task_did IS NULL"
+        f"     OR NOT EXISTS (SELECT 1 FROM src WHERE src.task_did = g.task_did))"
         f"  RETURNING 1"
         f"), changed AS ("
         f"  SELECT s.* FROM src s"
@@ -785,7 +817,8 @@ def build_asset_tasks_merge_sql():
         f"         (SELECT count(*) FROM gone) AS deleted,"
         f"         (SELECT count(*) FROM ups) AS written,"
         f"         (SELECT count(*) FROM ups WHERE inserted) AS inserted,"
-        f"         (SELECT count(*) FROM {SCHEMA_RAW}.raw_asset_tasks WHERE run_id = $1) AS raw_rows"
+        f"         (SELECT count(*) FROM {SCHEMA_RAW}.raw_asset_tasks"
+        f"          WHERE run_id = $1 AND project_did <> ALL($2::text[])) AS raw_rows"
     )
 
 
@@ -795,11 +828,11 @@ ASSET_TASKS_MERGE_SQL = build_asset_tasks_merge_sql()
 # intentional duplicate collapse is not reported as data loss.
 ASSET_TASKS_RAW_DISTINCT_SQL = (
     f"SELECT COUNT(DISTINCT COALESCE(data->>'Task_DID', '__NULL_TASK_DID__')) "
-    f"FROM {SCHEMA_RAW}.raw_asset_tasks WHERE run_id = $1"
+    f"FROM {SCHEMA_RAW}.raw_asset_tasks WHERE run_id = $1 AND project_did <> ALL($2::text[])"
 )
 
 
-def transform_asset_tasks(db, run_id: str):
+def transform_asset_tasks(db, run_id: str, kept: list = ()):
     """Merge raw_asset_tasks (this run) into stg_asset_tasks in place.
 
     Until 2026-09-09 this was an atomic clear+reload CTE of all ~2.79M rows
@@ -811,7 +844,7 @@ def transform_asset_tasks(db, run_id: str):
     print(f"[{datetime.now():%H:%M:%S}] Transforming asset tasks (merge in place)...")
     # 900s timeout kept from the clear+reload era: the merge reads raw (jsonb)
     # and stg (3.8 GB) once each and hash-joins 2.79M rows.
-    row = db.fetchrow(ASSET_TASKS_MERGE_SQL, run_id, statement_timeout=900)
+    row = db.fetchrow(ASSET_TASKS_MERGE_SQL, run_id, list(kept), statement_timeout=900)
     total, deleted, written, inserted = row["total"], row["deleted"], row["written"], row["inserted"]
     dups = row["raw_rows"] - total
     print(f"[{datetime.now():%H:%M:%S}] Asset tasks merged: {total:,} in feed | "

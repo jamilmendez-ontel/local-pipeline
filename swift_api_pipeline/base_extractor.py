@@ -134,14 +134,24 @@ class BaseExtractor:
         logger.info(f"Pipeline run started: {self.run_id}")
 
     def complete_pipeline_run(self, status: str, records: int = None,
-                              error: str = None, project_counts: dict = None) -> None:
+                              error: str = None, project_counts: dict = None,
+                              kept_project_dids: list = None) -> None:
         """Update pipeline run status on completion.
 
         When project_counts is supplied, merge {"project_counts": {...}} into the
         run's metadata jsonb so the next run can use it as a row-count baseline.
+        kept_project_dids goes with it: the projects this run did not load in full,
+        whose staging rows the transform must leave alone.
         """
         if project_counts is not None:
-            payload = json.dumps({"project_counts": project_counts})
+            # A dict, not json.dumps: the pool's jsonb codec encodes it. A string was
+            # encoded twice, and object || string made metadata an array, so the
+            # baseline read back empty and the drop alarm never fired (2026-06-26 to
+            # 2026-12-14).
+            payload = {
+                "project_counts": project_counts,
+                "kept_project_dids": sorted(kept_project_dids or []),
+            }
             retry_db(
                 lambda: self.db.execute(
                     f'UPDATE {SCHEMA_PIPELINE}.pipeline_runs '

@@ -76,7 +76,7 @@ flowchart LR
 | Freshness | Priorities and daily reports within about 5 min | Apps Script triggers; GitHub cron is only a backstop because it often runs late or not at all |
 | Load on the database | Write only rows that changed | Temp table and merge (`PipelineDB.copy_merge`, `daily_reports_merge.py`, `transform.py`) |
 | Idempotency | A second run changes nothing | Upserts on natural keys; Gmail loads keyed on the email's received time |
-| Wipe protection | A short source must not empty a table | Row-count floors in the roster, schedule, OnPoint and raw asset-task loads. Not everywhere, see §11 |
+| Wipe protection | A short source must not empty a table | Row-count floors in the roster, schedule, OnPoint and raw asset-task loads. A TS project that did not load in full keeps its staging rows (`kept_project_dids`). Not everywhere, see §11 |
 | Time zones | Business days are Eastern; member-facing times also Philippine | `America/New_York` conversion in SQL; US-hours roles keep Eastern hours across daylight saving |
 | Send safety | Alerts go to the data team; member notices only from the schedule audit | Recipients are set in code |
 | Audit | Each logged run has one row | `pipeline.pipeline_runs`. Calendar events does not write one |
@@ -116,7 +116,7 @@ Merging to `main` is the deploy. Apps Script files are pasted whole into their p
 | A run email is red | The error in the email, then the workflow log. PARTIAL FAILURE means part of the data loaded |
 | Sales or AR aging shows 0 new rows, or a red email about the file | The attachment names in that day's Daily Revenue Report email. Sales needs the Product/Service export; the by-date one also loads |
 | Several feeds stop together | The Apps Script GitHub token (it expires), then the dispatch cadence alert |
-| One TS project's tasks are missing | `error_message` of the last `asset_tasks_extract` run; recover with `main.py --pipeline asset_tasks --project TSnn` |
+| One TS project's tasks are old | `error_message` of the last `asset_tasks_extract` run; recover with `main.py --pipeline asset_tasks --project TSnn` |
 | A report has old numbers | `loaded_at` in the source table, then the pg_cron job for its materialized view |
 | DRMC pages are slow | Refresh jobs for `mv_daily_report_task_rollup` and `mv_hr_report_review` |
 | Priorities look wrong but fresh | `USER_PRIORITIES_FORCE=1` reloads without the unchanged check |
@@ -135,19 +135,18 @@ Past incidents and their causes are told in the root README and in `docs/`.
 | D7 | 2026-11-04 | Reports read timers from My Timers | Members fix their own entries there |
 | D8 | 2026-11-04 | AR aging columns are found by header name | A layout change had loaded Past Due blank |
 | D9 | 2026-12-04 | No develop branch: PR and one approval into `main` | Schedules run from `main` |
+| D10 | 2026-12-14 | A project that failed, came back empty or fell more than 10% keeps its last good rows; a real drop is accepted on the next run | A failed download had removed whole projects from the reports |
 
 The cadence watcher must never be started by the token it watches.
 
 ## 11. Known technical gaps
 | Gap | Risk | Suggested fix |
 |---|---|---|
-| **A TS project that fails to download disappears from `stg_asset_tasks` until the next good run.** The merge removes every task missing from the run, including those of the failed project (`transform.py`, `build_asset_tasks_merge_sql`). The run note says "old data retained", which is true only for the raw table | Happened on 2026-10-24 (TS19, TS20), 2026-10-27 and 2026-11-02 (TS20); up to about a day each | Fix in PR #151: projects that did not load keep their rows. Remove this row when it merges |
-| The alarm for a drop of more than 10% has not fired since June: the saved row counts cannot be read back | A short load is not noticed | Fix in PR #151 |
 | A priorities pull that gives up on a page is loaded as complete (`extract.py`), and the missing rows are removed | Two sudden drops seen (2026-09-16: 11,884 to 6,362; 2026-10-25: 11,028 to 7,461), cause not confirmed | Raise when a page fails; add a row floor |
 | Targeted report tables are cleared before the download starts | An outage leaves the Open Items data empty | Download first, then replace |
 | The Swift daily-report client reuses its old token after a 401 | A long run could fail when the token expires | Force a new login |
 | `extract_requirements.py` and `load_historical_timer.py` import a helper that no longer exists | They cannot start; nothing schedules them | Remove or repair |
-| `stg_assets` and `stg_qa_form` are cleared first and refilled in later steps | Readers can see an empty or partial table, for minutes in the case of `stg_assets` | Use the merge pattern |
+| `stg_assets` and `stg_qa_form` are cleared and refilled in separate steps | Readers can briefly see an empty or partial table | Use the merge pattern |
 | CI does not run the Python tests | A broken change can merge | Add a test workflow |
 | GitHub runs the 15-minute cadence watcher only 1 to 4 times a day | A stopped feed can go unnoticed for hours | Migration 302 (parked) |
 | The schema cannot be rebuilt from `migrations/` alone: some tables were created elsewhere | Slow recovery | Capture the missing definitions |
